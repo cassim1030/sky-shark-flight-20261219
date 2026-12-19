@@ -1,0 +1,51 @@
+// validate.mjs — headless balance check for SKY SHARK.
+// A ring-seeking autopilot with island avoidance flies 200 seeded
+// sorties through the pure world model; reports win rate, rings and
+// fuel margins so difficulty claims in the README are measured.
+import { createGame, startRun, step, GOAL_M } from '../game/src/world.js';
+
+function autopilot(g) {
+  const plane = g.plane;
+  let targetY = 255;
+  const ring = g.rings.find((r) => !r.got && !r.missed && r.x > plane.x - 20);
+  if (ring) targetY = ring.y;
+  // Steer away from any island whose body is close ahead.
+  for (const isle of g.islands) {
+    const cx = isle.x + isle.w / 2;
+    if (cx > plane.x - 30 && cx < plane.x + 330) {
+      const cy = isle.top ? isle.y + isle.h * 0.32 : isle.y + isle.h * 0.42;
+      if (Math.abs(plane.y - cy) < isle.h * 0.62) {
+        targetY = isle.top ? Math.min(405, cy + isle.h * 0.8) : Math.max(115, cy - isle.h * 0.8);
+      }
+    }
+  }
+  for (const bird of g.birds) {
+    if (bird.x > plane.x && bird.x < plane.x + 190 && Math.abs(bird.y - plane.y) < 56) {
+      targetY = plane.y + (plane.y < bird.y ? -90 : 90);
+    }
+  }
+  return {
+    climb: plane.y + plane.vy * 0.22 > targetY + 4,
+    throttle: g.fuel > 55 ? 1 : (g.speed > 215 ? -1 : 0),
+  };
+}
+
+let wins = 0, crashes = 0, rings = 0, score = 0, fuelLeft = 0, dist = 0;
+const reasons = {};
+const N = 200;
+for (let seed = 1; seed <= N; seed++) {
+  const g = createGame(seed * 7919);
+  startRun(g);
+  for (let i = 0; i < 60 * 180 && g.mode === 'play'; i++) {
+    step(g, autopilot(g), 1 / 60);
+  }
+  if (g.mode === 'win') { wins++; fuelLeft += g.fuel; }
+  else { crashes++; reasons[g.endReason] = (reasons[g.endReason] || 0) + 1; }
+  rings += g.ringsGot;
+  score += g.score;
+  dist += Math.min(g.distance, GOAL_M);
+}
+console.log(`sorties ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  crashes ${crashes} ${JSON.stringify(reasons)}`);
+console.log(`avg rings ${(rings / N).toFixed(1)}  avg score ${Math.round(score / N)}  avg distance ${Math.round(dist / N)}m  avg fuel left on wins ${wins ? (fuelLeft / wins).toFixed(0) : 0}`);
+if (wins === 0) { console.error('FAIL: autopilot never wins — game may be impossible'); process.exit(1); }
+console.log('ALL PASS');
