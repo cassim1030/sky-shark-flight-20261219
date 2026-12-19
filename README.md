@@ -9,21 +9,39 @@ coral propeller plane crosses pixel-art sky-castle isles, blasting
 original 1930s rubber-hose cartoon monsters across **3 levels**,
 each ending in a boss fight, threading golden star rings for fuel.
 
-## How to fly
+## 操作說明 / How to Play
 
-- **Hold** Space / mouse / touch to climb, **release** to dive
-- **← / →** throttle: faster finishes sooner but burns more fuel
-- **Star rings** refuel (+5) and chain combo points (10 × combo);
-  missing one breaks the chain
-- **Floating isles and gulls** cost hull (3 hits = down); the cloud
-  sea and an empty tank end the sortie too
-- **Mission:** reach the lighthouse at 2,600 m. Medals at ★5 bronze,
-  ★12 silver, ★20 gold; leftover fuel and hull add to the score
-- Lit instruments on the HUD: **ALT / SPD / HDG / DIST**, fuel and
-  hull gauges, score and combo, plus a progress strip home
-- Full interface in **English / 中文** (L or the corner button),
-  synthesized engine hum and chimes (M to mute), best score saved
-  locally — storage is sandbox-safe, failures never break the game
+### 電腦版 Computer
+
+| 操作 Action | 按鍵 Keys |
+|---|---|
+| 上升 Climb | 按住滑鼠左鍵 / **W** / **↑**（hold mouse / W / ↑） |
+| 下降 Fall | 放開按鍵（release） |
+| 油門 Throttle | **← / →**（快一點到，但耗油更多） |
+| 射擊 Fire | 按住 **SPACE** / **J** |
+| 語言 Language | **L** 或右下角「中文 / EN」鈕 |
+| 靜音 Mute | **M** |
+
+### 手機版 Mobile
+
+- **按住畫面**上升、**放開**下降（hold screen to climb, release to fall）
+- 按住右下角紅色 **FIRE** 鈕射擊（hold the red FIRE button to shoot）
+- 右下角「中文 / EN」鈕切換語言（corner button toggles language）
+
+### 目標與規則 Goal & rules
+
+- **3 關**，每關結尾都有 **BOSS**（STORM KING → CAPTAIN WHALE →
+  IMP MECH）；擊破 BOSS 顯示 **MISSION COMPLETE** 並進入下一關，
+  全破抵達燈塔回家（2,500 m）。BOSS 出現前有 WARNING，瞄準
+  金色弱點核心傷害加倍。
+- **星環 Star rings**：穿過補燃油並累積連擊分數，漏掉連擊歸零。
+- **P 膠囊 P capsule**：強化火力（單發 → 雙發 → 三向散射＋
+  跟隨機），受擊降一級。
+- **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格；**燃油 Fuel**
+  耗盡或掉入雲海也結束。HUD 顯示 ALT / SPD / HDG / DIST、
+  燃油、機身、分數與連擊。
+- 獎牌 Medals：★5 銅、★12 銀、★20 金；剩餘燃油與機身加分。
+  最高分存本機，沙盒環境存取失敗也不影響遊玩。
 
 ## Art direction
 
