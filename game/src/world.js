@@ -1,400 +1,457 @@
-// SKY SHARK — the sortie simulation, kept free of DOM and canvas so it
-// can be flown headlessly by the balance validator. The shark-plane
-// climbs while the button is held and sinks when released; pushing the
-// throttle shortens the 2600 m run to the lighthouse but drinks fuel.
-// Star rings top the tank up and build a combo, floating isles and
-// gulls take hull plates off.
+// world.js — pure flight+shooter model for SKY SHARK (no DOM).
+// Hold to climb, SPACE to shoot rubber-hose sky monsters; star rings
+// refuel and chain combo. Three levels, each ends in a boss fight
+// (WARNING banner, weak-point core, phase change at half HP —
+// patterns studied from Gradius/R-Type/Darius/Cuphead plane stages).
+// Power-up capsules upgrade the shot (Gradius), foes arrive in wave
+// formations (Darius), the plane hitbox is small and fair (Touhou).
 
 export const VIEW = { w: 960, h: 540 };
-export const GOAL_M = 2600;
-
-// Medal ladder, checked from the lowest rung upward.
+export const GOAL_M = 2500;
 export const MISSIONS = [
   { id: 'bronze', rings: 5 },
   { id: 'silver', rings: 12 },
   { id: 'gold', rings: 20 },
 ];
-
-// Every tuning knob in one table, so a balance pass touches one place.
-const TUNE = {
-  planeHomeX: 215,
-  planeHomeY: 250,
-  cruiseSpeed: 210,
-  slowest: 140,
-  fastest: 330,
-  throttleRate: 190,
-  idleBurn: 3.0,
-  burnPerSpeed: 34,
-  burnFreeUntil: 200,
-  climbAccel: -780,
-  sinkAccel: 540,
-  riseCap: -285,
-  fallCap: 305,
-  ceilingY: 46,
-  floorMargin: 58,
-  metresPerSpeed: 3.2,
-  ringRadius: 30,
-  ringCatchSlack: 16,
-  ringPassSlack: 46,
-  ringFuel: 5,
-  ringPoints: 10,
-  birdCatch: 27,
-  hurtGrace: 1.4,
-  gravityOnSparks: 260,
+// Rubber-hose monster roster: distinct HP / behaviour / score.
+export const FOES = {
+  imp:   { hp: 1, score: 30,  w: 84,  r: 34, vx: 95 },
+  mine:  { hp: 2, score: 50,  w: 88,  r: 36, vx: 55 },
+  cloud: { hp: 3, score: 70,  w: 112, r: 46, vx: 70 },
+  whale: { hp: 6, score: 150, w: 156, r: 58, vx: 38 },
 };
+export const BOSSES = [
+  { at: 780,  kind: 'boss-cloud', name: 'STORM KING',    hp: 20, score: 500 },
+  { at: 1680, kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 28, score: 800 },
+  { at: 2420, kind: 'boss-imp',   name: 'IMP MECH',      hp: 38, score: 1200 },
+];
 
-const ISLE_KINDS = ['windmill', 'lighthouse', 'torii', 'onsen', 'castle', 'pagoda', 'academy'];
-
-const between = (value, low, high) => (value < low ? low : value > high ? high : value);
-
-// xorshift32: tiny, fast, and identical on every machine, which is what
-// makes a seed reproduce the same sky for the validator and screenshots.
 export function makeRng(seed) {
-  let state = (seed >>> 0) || 1;
-  return function nextRandom() {
-    state = (state ^ (state << 13)) >>> 0;
-    state ^= state >> 17;
-    state = (state ^ (state << 5)) >>> 0;
-    return state / 4294967296;
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
   };
 }
 
-// A fresh sortie sitting on the title screen.
 export function createGame(seed = 1) {
   return {
-    mode: 'title',
-    t: 0,
-    seed,
-    rng: makeRng(seed),
-    plane: { x: TUNE.planeHomeX, y: TUNE.planeHomeY, vy: 0, pitch: 0 },
-    speed: TUNE.cruiseSpeed,
-    distance: 0,
-    fuel: 100,
-    hull: 3,
-    invuln: 0,
-    score: 0,
-    combo: 0,
-    bestCombo: 0,
-    ringsGot: 0,
-    ringsMissed: 0,
-    islands: [],
-    rings: [],
-    birds: [],
-    particles: [],
-    spawnIn: 3.4,
-    ringIn: 0.8,
-    birdIn: 4,
-    shake: 0,
-    flash: 0,
-    endReason: '',
-    events: [],
+    mode: 'title', // title | play | win | crash
+    t: 0, seed, rng: makeRng(seed),
+    plane: { x: 215, y: 250, vy: 0, pitch: 0 },
+    speed: 210, distance: 0, fuel: 100, hull: 3, invuln: 0,
+    score: 0, combo: 0, bestCombo: 0, ringsGot: 0, ringsMissed: 0,
+    islands: [], rings: [], birds: [], particles: [],
+    foes: [], bullets: [], shots: [], drops: [], booms: [],
+    spawnIn: 3.4, ringIn: 0.8, birdIn: 4, foeIn: 3.2,
+    shake: 0, flash: 0, endReason: '', events: [],
+    level: 1, bossesDown: 0, boss: null, warnT: 0,
+    fireIn: 0, muzzle: 0, shotLv: 1, kills: 0,
+    banner: '', bannerT: 0, clearT: 0, clearLevel: 0,
   };
 }
 
-// --- Spawners ---------------------------------------------------------
-// Each one draws from the shared rng in a fixed order; that order is
-// part of the seeded sky, so keep it stable when editing.
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function addIsland(game) {
-  const roll = game.rng;
-  const kind = ISLE_KINDS[Math.floor(roll() * ISLE_KINDS.length)];
-  const hangsFromTop = roll() < 0.42;
-  const width = 150 + roll() * 130;
-  const height = 105 + roll() * 105;
-  game.islands.push({
-    x: VIEW.w + 80,
-    w: width,
-    h: height,
-    kind,
-    top: hangsFromTop,
-    y: hangsFromTop ? -30 : VIEW.h - height + 26,
-    seed: Math.floor(roll() * 1e9),
-    spin: roll() * Math.PI * 2,
+function spawnIsland(g) {
+  const r = g.rng;
+  const kind = ['windmill', 'lighthouse', 'torii', 'onsen', 'castle', 'pagoda', 'academy'][Math.floor(r() * 7)];
+  const top = r() < 0.42;
+  const w = 150 + r() * 130;
+  const h = 105 + r() * 105;
+  g.islands.push({
+    x: VIEW.w + 80, w, h, kind, top,
+    y: top ? -30 : VIEW.h - h + 26,
+    seed: Math.floor(r() * 1e9), spin: r() * Math.PI * 2,
   });
 }
 
-function addRing(game) {
-  const centreY = 90 + game.rng() * 330;
-  game.rings.push({
-    x: VIEW.w + 60,
-    y: centreY,
-    r: TUNE.ringRadius,
-    got: false,
-    missed: false,
-    pulse: game.rng() * 6,
+function spawnRing(g) {
+  const y = 90 + g.rng() * 330;
+  g.rings.push({ x: VIEW.w + 60, y, r: 30, got: false, missed: false, pulse: g.rng() * 6 });
+}
+
+function spawnBird(g) {
+  g.birds.push({
+    x: VIEW.w + 40, y: 80 + g.rng() * 340,
+    vx: 55 + g.rng() * 45, flap: g.rng() * 6, hit: false,
   });
 }
 
-function addBird(game) {
-  game.birds.push({
-    x: VIEW.w + 40,
-    y: 80 + game.rng() * 340,
-    vx: 55 + game.rng() * 45,
-    flap: game.rng() * 6,
-    hit: false,
-  });
+function addFoe(g, kind, x, y) {
+  const f = FOES[kind];
+  g.foes.push({ kind, x, y, baseY: y, hp: f.hp, maxHp: f.hp, r: f.r, w: f.w,
+    vx: f.vx, t: g.rng() * 6, flash: 0, dead: false });
 }
 
-// A spray of sparks for ring catches, scrapes and the finale.
-function sparkBurst(game, originX, originY, colour, count = 14, power = 130) {
-  for (let i = 0; i < count; i += 1) {
-    const angle = game.rng() * Math.PI * 2;
-    const velocity = power * (0.3 + game.rng() * 0.9);
-    game.particles.push({
-      x: originX,
-      y: originY,
-      vx: Math.cos(angle) * velocity,
-      vy: Math.sin(angle) * velocity - 30,
-      life: 0.55 + game.rng() * 0.5,
-      max: 1,
-      color: colour,
-      size: 3 + game.rng() * 4,
+// Wave formations (Darius): imp V-wave, mine line, lone cloud/whale.
+function spawnWave(g) {
+  const r = g.rng();
+  const y = 110 + g.rng() * 300;
+  if (r < 0.42) {
+    for (let i = 0; i < 5; i++) addFoe(g, 'imp', VIEW.w + 60 + Math.abs(i - 2) * 56, y + (i - 2) * 52);
+  } else if (r < 0.68) {
+    for (let i = 0; i < 3; i++) addFoe(g, 'mine', VIEW.w + 60 + i * 74, y);
+  } else if (r < 0.88 || g.level < 2) addFoe(g, 'cloud', VIEW.w + 80, y);
+  else addFoe(g, 'whale', VIEW.w + 110, y);
+}
+
+function burst(g, x, y, color, n = 14, power = 130) {
+  for (let i = 0; i < n; i++) {
+    const a = g.rng() * Math.PI * 2;
+    const v = power * (0.3 + g.rng() * 0.9);
+    g.particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30,
+      life: 0.55 + g.rng() * 0.5, max: 1, color, size: 3 + g.rng() * 4,
     });
   }
 }
 
-// Reset in place (callers keep their reference) and dress the opening:
-// a windmill isle low ahead, the lighthouse behind it, three rings
-// arcing up so the first seconds teach the climb.
-export function startRun(game) {
-  Object.assign(game, createGame(game.seed));
-  game.mode = 'play';
-  game.islands.push(
-    { x: 620, w: 230, h: 210, kind: 'windmill', top: false, y: VIEW.h - 184, seed: 7, spin: 0.6 },
-    { x: 1440, w: 190, h: 190, kind: 'lighthouse', top: false, y: VIEW.h - 164, seed: 11, spin: 0 },
-  );
-  for (let i = 0; i < 3; i += 1) {
-    game.rings.push({
-      x: 520 + i * 170,
-      y: 215 - i * 34,
-      r: TUNE.ringRadius,
-      got: false,
-      missed: false,
-      pulse: i,
-    });
+export function startRun(g) {
+  const seed = g.seed;
+  Object.assign(g, createGame(seed));
+  g.mode = 'play';
+  g.islands.push({ x: 620, w: 230, h: 210, kind: 'windmill', top: false, y: VIEW.h - 184, seed: 7, spin: 0.6 });
+  g.islands.push({ x: 1440, w: 190, h: 190, kind: 'lighthouse', top: false, y: VIEW.h - 164, seed: 11, spin: 0 });
+  for (let i = 0; i < 3; i++) {
+    g.rings.push({ x: 520 + i * 170, y: 215 - i * 34, r: 30, got: false, missed: false, pulse: i });
   }
-  game.events.push('start');
+  g.banner = 'LEVEL 1'; g.bannerT = 2;
+  g.events.push('start');
 }
 
-function finishRun(game, outcome, reason) {
-  game.mode = outcome;
-  game.endReason = reason;
-  if (outcome === 'win') {
-    // Leftover fuel and intact hull plates convert to bonus points.
-    game.score += Math.round(game.fuel) * 2 + game.hull * 150;
-    sparkBurst(game, game.plane.x + 60, game.plane.y, '#FFD166', 40, 220);
+function hurt(g, why) {
+  if (g.invuln > 0 || g.mode !== 'play' || g.clearT > 0) return;
+  g.hull -= 1;
+  g.invuln = 1.4;
+  g.shake = 9;
+  g.flash = 0.35;
+  g.combo = 0;
+  if (g.shotLv > 1) g.shotLv -= 1; // hit = lose one power level
+  burst(g, g.plane.x, g.plane.y, '#FF7F50', 18, 170);
+  g.events.push('hurt:' + why);
+  if (g.hull <= 0) endRun(g, 'crash', why);
+}
+
+function endRun(g, mode, reason) {
+  g.mode = mode;
+  g.endReason = reason;
+  if (mode === 'win') {
+    g.score += Math.round(g.fuel) * 2 + g.hull * 150;
+    burst(g, g.plane.x + 60, g.plane.y, '#FFD166', 40, 220);
   } else {
-    sparkBurst(game, game.plane.x, game.plane.y, '#FF7F50', 42, 240);
-    game.shake = 14;
+    burst(g, g.plane.x, g.plane.y, '#FF7F50', 42, 240);
+    g.shake = 14;
   }
-  game.events.push(outcome);
+  g.events.push(mode);
 }
 
-// One scrape costs a hull plate, breaks the combo and buys a short
-// grace window so a single isle cannot shred the plane in one pass.
-function takeDamage(game, cause) {
-  if (game.invuln > 0 || game.mode !== 'play') return;
-  game.hull -= 1;
-  game.invuln = TUNE.hurtGrace;
-  game.shake = 9;
-  game.flash = 0.35;
-  game.combo = 0;
-  sparkBurst(game, game.plane.x, game.plane.y, '#FF7F50', 18, 170);
-  game.events.push('hurt:' + cause);
-  if (game.hull <= 0) finishRun(game, 'crash', cause);
+function killFoe(g, foe) {
+  foe.dead = true;
+  g.kills += 1;
+  g.score += FOES[foe.kind].score;
+  g.booms.push({ x: foe.x, y: foe.y, t: 0, scale: foe.w / 110 });
+  burst(g, foe.x, foe.y, '#FFD166', 16, 180);
+  g.shake = Math.max(g.shake, 3);
+  g.events.push('boom');
+  const roll = g.rng();
+  if (roll < 0.30 && g.shotLv < 3) g.drops.push({ x: foe.x, y: foe.y, kind: 'power', t: 0 });
+  else if (roll < 0.55) g.drops.push({ x: foe.x, y: foe.y, kind: 'star', t: 0 });
 }
 
-// --- Per-frame update -------------------------------------------------
-
-function ageParticles(game, dt) {
-  const alive = [];
-  for (const spark of game.particles) {
-    spark.x += spark.vx * dt;
-    spark.y += spark.vy * dt;
-    spark.vy += TUNE.gravityOnSparks * dt;
-    spark.life -= dt;
-    if (spark.life > 0) alive.push(spark);
+function bossDown(g) {
+  const b = g.boss;
+  g.score += b.score;
+  g.fuel = Math.min(100, g.fuel + 40);
+  g.hull = Math.min(3, g.hull + 1); // checkpoint heal
+  g.kills += 1;
+  for (let i = 0; i < 5; i++) {
+    g.booms.push({ x: b.x + (g.rng() - 0.5) * 190, y: b.y + (g.rng() - 0.5) * 170,
+      t: -i * 0.14, scale: 1.5 + g.rng() });
   }
-  game.particles = alive;
-  game.shake = Math.max(0, game.shake - dt * 26);
-  game.flash = Math.max(0, game.flash - dt);
+  burst(g, b.x, b.y, '#FF7F50', 46, 260);
+  g.shake = 12;
+  g.boss = null;
+  g.shots.length = 0;
+  g.bossesDown += 1;
+  g.clearLevel = g.level;
+  g.clearT = 3; // MISSION COMPLETE screen, then next level / win
+  g.events.push('bossdown');
 }
 
-// Throttle and tank: every knot past the free band costs extra fuel,
-// which is the whole risk/reward of racing the sunset. Returns false
-// when the tank ran dry and the sortie ended.
-function burnFuel(game, input, dt) {
-  game.speed = between(
-    game.speed + input.throttle * TUNE.throttleRate * dt,
-    TUNE.slowest,
-    TUNE.fastest,
-  );
-  const extra = Math.max(0, game.speed - TUNE.burnFreeUntil) / TUNE.burnPerSpeed;
-  game.fuel = Math.max(0, game.fuel - (TUNE.idleBurn + extra) * dt);
-  if (game.fuel > 0) return true;
-  finishRun(game, 'crash', 'fuel');
-  return false;
-}
-
-// Hold to climb, release to sink. The ceiling is soft; the cloud sea
-// at the bottom is not. Returns false when the plane ditched.
-function flyPlane(game, input, dt) {
-  const plane = game.plane;
-  const accel = input.climb ? TUNE.climbAccel : TUNE.sinkAccel;
-  plane.vy = between(plane.vy + accel * dt, TUNE.riseCap, TUNE.fallCap);
-  plane.y += plane.vy * dt;
-  plane.pitch = between(plane.vy / 900, -0.38, 0.42);
-  if (plane.y < TUNE.ceilingY) {
-    plane.y = TUNE.ceilingY;
-    plane.vy = Math.max(plane.vy, 0);
-  }
-  if (plane.y <= VIEW.h - TUNE.floorMargin) return true;
-  finishRun(game, 'crash', 'cloudsea');
-  return false;
-}
-
-function runSpawnTimers(game, dt) {
-  game.spawnIn -= dt;
-  if (game.spawnIn <= 0) {
-    addIsland(game);
-    game.spawnIn = 4.8 + game.rng() * 2.6;
-  }
-  game.ringIn -= dt;
-  if (game.ringIn <= 0) {
-    addRing(game);
-    game.ringIn = 1.9 + game.rng() * 1.7;
-  }
-  game.birdIn -= dt;
-  if (game.birdIn <= 0) {
-    addBird(game);
-    game.birdIn = 4.4 + game.rng() * 3.8;
-  }
-}
-
-// Isles scroll with the world; the solid part is an ellipse tucked
-// under the grass cap, forgiving at the edges. Returns false if a
-// scrape ended the run.
-function moveIslands(game, scroll, dt) {
-  const plane = game.plane;
-  for (const isle of game.islands) {
-    isle.x -= scroll;
-    isle.spin += dt * 0.9;
-    const centreX = isle.x + isle.w / 2;
-    const centreY = isle.top ? isle.y + isle.h * 0.32 : isle.y + isle.h * 0.42;
-    const normX = (plane.x - centreX) / (isle.w * 0.46);
-    const normY = (plane.y - centreY) / (isle.h * 0.52);
-    if (normX * normX + normY * normY < 0.6) takeDamage(game, 'island');
-    if (game.mode !== 'play') return false;
-  }
-  game.islands = game.islands.filter((isle) => isle.x + isle.w > -90);
-  return true;
-}
-
-function collectRing(game, ring) {
-  ring.got = true;
-  game.ringsGot += 1;
-  game.combo += 1;
-  if (game.combo > game.bestCombo) game.bestCombo = game.combo;
-  game.score += TUNE.ringPoints * game.combo;
-  game.fuel = Math.min(100, game.fuel + TUNE.ringFuel);
-  sparkBurst(game, ring.x, ring.y, '#FFD166', 16, 150);
-  game.events.push('ring');
-}
-
-function moveRings(game, scroll, dt) {
-  const plane = game.plane;
-  for (const ring of game.rings) {
-    ring.x -= scroll;
-    ring.pulse += dt * 4;
-    if (ring.got || ring.missed) continue;
-    const gap = Math.hypot(plane.x - ring.x, plane.y - ring.y);
-    if (gap < ring.r + TUNE.ringCatchSlack) {
-      collectRing(game, ring);
-    } else if (ring.x < plane.x - TUNE.ringPassSlack) {
-      ring.missed = true;
-      game.ringsMissed += 1;
-      if (game.combo > 0) game.events.push('comboLost');
-      game.combo = 0;
+function stepBoss(g, dt) {
+  const b = g.boss;
+  b.t += dt;
+  b.flash = Math.max(0, b.flash - dt);
+  const phase2 = b.hp <= b.maxHp / 2;
+  let tx = 745;
+  if (b.kind === 'boss-imp' && phase2) tx = 745 - Math.max(0, Math.sin(b.t * 0.9)) * 330;
+  b.x += (tx - b.x) * Math.min(1, dt * 1.6);
+  b.y = 265 + Math.sin(b.t * (phase2 ? 1.5 : 0.95)) * 118;
+  b.atkIn -= dt;
+  if (b.atkIn <= 0) {
+    b.atkIn = phase2 ? 1.9 : 2.6;
+    const n = phase2 ? 5 : 3; // spread shots at the plane
+    const base = Math.atan2(g.plane.y - b.y, g.plane.x - b.x);
+    for (let i = 0; i < n; i++) {
+      const a = base + (i - (n - 1) / 2) * 0.21;
+      g.shots.push({ x: b.x - 70, y: b.y, vx: Math.cos(a) * 192, vy: Math.sin(a) * 192 });
+    }
+    g.events.push('bossshot');
+    if (b.kind === 'boss-whale' && g.foes.length < 3) { // summon minions
+      addFoe(g, 'imp', b.x - 40, b.y - 120);
+      addFoe(g, 'imp', b.x - 40, b.y + 120);
     }
   }
-  game.rings = game.rings.filter((ring) => ring.x > -70 && !ring.got);
+  if (Math.hypot(g.plane.x - b.x, g.plane.y - b.y) < 96) hurt(g, 'boss');
 }
 
-// Gulls fly toward the plane on top of the world scroll and bob as
-// they flap. Returns false if a strike ended the run.
-function moveBirds(game, scroll, dt) {
-  const plane = game.plane;
-  for (const bird of game.birds) {
+// input: { climb:boolean, throttle:-1|0|1, fire:boolean }
+export function step(g, input, dt) {
+  g.events.length = 0;
+  g.t += dt;
+  for (const p of g.particles) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt;
+  }
+  g.particles = g.particles.filter((p) => p.life > 0);
+  for (const b of g.booms) b.t += dt;
+  g.booms = g.booms.filter((b) => b.t < 0.55);
+  g.shake = Math.max(0, g.shake - dt * 26);
+  g.flash = Math.max(0, g.flash - dt);
+  g.muzzle = Math.max(0, g.muzzle - dt);
+  g.bannerT = Math.max(0, g.bannerT - dt);
+  if (g.mode !== 'play') return g;
+
+  // MISSION COMPLETE pause: world holds, banner shows, then advance.
+  if (g.clearT > 0) {
+    g.clearT -= dt;
+    if (g.clearT <= 0) {
+      if (g.bossesDown >= 3) { endRun(g, 'win', 'lighthouse'); return g; }
+      g.level = g.bossesDown + 1;
+      g.banner = 'LEVEL ' + g.level; g.bannerT = 2;
+      g.events.push('level');
+    }
+    return g;
+  }
+
+  const plane = g.plane;
+  g.speed = clamp(g.speed + input.throttle * 190 * dt, 140, 330);
+  const burn = (3.0 + Math.max(0, g.speed - 200) / 34) * (g.boss ? 0.55 : 1);
+  g.fuel = Math.max(0, g.fuel - burn * dt);
+  if (g.fuel <= 0) { endRun(g, 'crash', 'fuel'); return g; }
+
+  const lift = input.climb ? -780 : 540;
+  plane.vy = clamp(plane.vy + lift * dt, -285, 305);
+  plane.y += plane.vy * dt;
+  plane.pitch = clamp(plane.vy / 900, -0.38, 0.42);
+  if (plane.y < 46) { plane.y = 46; plane.vy = Math.max(plane.vy, 0); }
+  if (plane.y > VIEW.h - 58) { endRun(g, 'crash', 'cloudsea'); return g; }
+  g.invuln = Math.max(0, g.invuln - dt);
+
+  // Boss gate: WARNING, then the boss; distance pauses during fight.
+  const next = BOSSES[g.bossesDown];
+  if (!g.boss && next && g.distance >= next.at) {
+    if (g.warnT === 0) { g.warnT = 2.2; g.events.push('warning'); }
+    g.warnT -= dt;
+    if (g.warnT <= 0) {
+      g.boss = { ...next, maxHp: next.hp, x: VIEW.w + 160, y: 265, t: 0,
+        atkIn: 1.6, flash: 0, r: 92 };
+      g.warnT = 0;
+      g.events.push('boss');
+    }
+  }
+  if (!g.boss && g.warnT === 0) g.distance += (g.speed / 3.2) * dt;
+  if (g.distance >= GOAL_M && g.bossesDown >= 3) { endRun(g, 'win', 'lighthouse'); return g; }
+
+  const scroll = g.speed * dt * (g.boss ? 0.22 : 1);
+  g.spawnIn -= dt;
+  if (g.spawnIn <= 0) { spawnIsland(g); g.spawnIn = 4.8 + g.rng() * 2.6; }
+  g.ringIn -= dt;
+  if (g.ringIn <= 0) { spawnRing(g); g.ringIn = 1.9 + g.rng() * 1.7; }
+  g.birdIn -= dt;
+  if (g.birdIn <= 0) { spawnBird(g); g.birdIn = 4.4 + g.rng() * 3.8; }
+  if (!g.boss) {
+    g.foeIn -= dt;
+    if (g.foeIn <= 0) { spawnWave(g); g.foeIn = 3.6 + g.rng() * 2.4 - g.level * 0.35; }
+  }
+
+  // --- Shooting: SPACE / FIRE, rate-limited, power levels 1-3 ---
+  g.fireIn -= dt;
+  if (input.fire && g.fireIn <= 0) {
+    g.fireIn = 0.14;
+    g.muzzle = 0.05;
+    const bx = plane.x + 82, by = plane.y + 4;
+    const vy = plane.pitch * 160;
+    if (g.shotLv === 1) g.bullets.push({ x: bx, y: by, vx: 740, vy });
+    else if (g.shotLv === 2) {
+      g.bullets.push({ x: bx, y: by - 13, vx: 740, vy });
+      g.bullets.push({ x: bx, y: by + 13, vx: 740, vy });
+    } else {
+      for (const s of [-0.13, 0, 0.13]) {
+        g.bullets.push({ x: bx, y: by, vx: Math.cos(s) * 740, vy: vy + Math.sin(s) * 740 });
+      }
+      // Option follower (Gradius) fires from above the plane.
+      g.bullets.push({ x: plane.x + 30, y: plane.y - 62, vx: 740, vy: 0 });
+    }
+    g.events.push('shot');
+  }
+  for (const b of g.bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
+  g.bullets = g.bullets.filter((b) => b.x < VIEW.w + 40 && b.y > -30 && b.y < VIEW.h + 30);
+
+  for (const isle of g.islands) {
+    isle.x -= scroll;
+    isle.spin += dt * 0.9;
+    const cx = isle.x + isle.w / 2;
+    const cy = isle.top ? isle.y + isle.h * 0.32 : isle.y + isle.h * 0.42;
+    const rx = isle.w * 0.46, ry = isle.h * 0.52;
+    const dx = (plane.x - cx) / rx, dy = (plane.y - cy) / ry;
+    if (!g.boss && dx * dx + dy * dy < 0.6) hurt(g, 'island');
+    if (g.mode !== 'play') return g;
+  }
+  g.islands = g.islands.filter((i) => i.x + i.w > -90);
+
+  for (const ring of g.rings) {
+    ring.x -= scroll;
+    ring.pulse += dt * 4;
+    if (!ring.got && !ring.missed) {
+      const d = Math.hypot(plane.x - ring.x, plane.y - ring.y);
+      if (d < ring.r + 16) {
+        ring.got = true;
+        g.ringsGot += 1;
+        g.combo += 1;
+        g.bestCombo = Math.max(g.bestCombo, g.combo);
+        g.score += 10 * g.combo;
+        g.fuel = Math.min(100, g.fuel + 5);
+        burst(g, ring.x, ring.y, '#FFD166', 16, 150);
+        g.events.push('ring');
+      } else if (ring.x < plane.x - 46) {
+        ring.missed = true;
+        g.ringsMissed += 1;
+        if (g.combo > 0) g.events.push('comboLost');
+        g.combo = 0;
+      }
+    }
+  }
+  g.rings = g.rings.filter((r) => r.x > -70 && !r.got);
+
+  for (const bird of g.birds) {
     bird.x -= scroll + bird.vx * dt;
     bird.flap += dt * 11;
     bird.y += Math.sin(bird.flap * 0.7) * 26 * dt;
-    const gap = Math.hypot(plane.x - bird.x, plane.y - bird.y);
-    if (!bird.hit && gap < TUNE.birdCatch) {
+    if (!bird.hit && Math.hypot(plane.x - bird.x, plane.y - bird.y) < 24) {
       bird.hit = true;
-      takeDamage(game, 'bird');
-      if (game.mode !== 'play') return false;
+      hurt(g, 'bird');
+      if (g.mode !== 'play') return g;
     }
   }
-  game.birds = game.birds.filter((bird) => bird.x > -50);
-  return true;
-}
+  g.birds = g.birds.filter((b) => b.x > -50 && !b.hit);
 
-function puffExhaust(game) {
-  if (game.rng() >= 0.55) return;
-  game.particles.push({
-    x: game.plane.x - 52,
-    y: game.plane.y + 8,
-    vx: -90 - game.speed * 0.25,
-    vy: 14,
-    life: 0.5,
-    max: 0.5,
-    color: 'rgba(255,255,255,0.75)',
-    size: 4 + game.rng() * 4,
-  });
-}
-
-// Advance the world by dt seconds. input is { climb, throttle } with
-// throttle in -1 | 0 | 1. Events raised this frame land in game.events
-// for the shell to turn into sound.
-export function step(game, input, dt) {
-  game.events.length = 0;
-  game.t += dt;
-  ageParticles(game, dt);
-  if (game.mode !== 'play') return game;
-  if (!burnFuel(game, input, dt)) return game;
-  if (!flyPlane(game, input, dt)) return game;
-
-  game.distance += (game.speed / TUNE.metresPerSpeed) * dt;
-  if (game.distance >= GOAL_M) {
-    finishRun(game, 'win', 'lighthouse');
-    return game;
+  // --- Monsters: sine swoop (imp/cloud), marching bob (mine),
+  //     slow tank drift (whale). Small fair plane hitbox r=18. ---
+  for (const foe of g.foes) {
+    foe.t += dt;
+    foe.flash = Math.max(0, foe.flash - dt);
+    foe.x -= scroll * 0.55 + foe.vx * dt;
+    const amp = foe.kind === 'imp' ? 62 : foe.kind === 'cloud' ? 84 : foe.kind === 'mine' ? 16 : 26;
+    const frq = foe.kind === 'mine' ? 5.2 : foe.kind === 'whale' ? 0.9 : 2.1;
+    foe.y = foe.baseY + Math.sin(foe.t * frq) * amp;
+    if (Math.hypot(plane.x - foe.x, plane.y - foe.y) < foe.r * 0.72 + 18) {
+      killFoe(g, foe);
+      hurt(g, 'foe');
+      if (g.mode !== 'play') return g;
+    }
   }
-  game.invuln = Math.max(0, game.invuln - dt);
+  if (g.boss) stepBoss(g, dt);
+  if (g.mode !== 'play') return g;
 
-  const scroll = game.speed * dt;
-  runSpawnTimers(game, dt);
-  if (!moveIslands(game, scroll, dt)) return game;
-  moveRings(game, scroll, dt);
-  if (!moveBirds(game, scroll, dt)) return game;
-  puffExhaust(game);
-  return game;
-}
-
-// Highest medal rung the ring count has earned, or null.
-export function missionTier(game) {
-  let earned = null;
-  for (const rung of MISSIONS) {
-    if (game.ringsGot >= rung.rings) earned = rung.id;
+  // Bullets vs birds / foes / boss weak-point core (x2 damage).
+  for (const b of g.bullets) {
+    for (const bird of g.birds) {
+      if (!bird.hit && Math.hypot(b.x - bird.x, b.y - bird.y) < 30) {
+        bird.hit = true; b.x = VIEW.w + 99;
+        g.score += 20; g.kills += 1;
+        burst(g, bird.x, bird.y, '#FFF6E5', 14, 120); // feather burst
+        g.events.push('feather');
+      }
+    }
+    for (const foe of g.foes) {
+      if (!foe.dead && Math.hypot(b.x - foe.x, b.y - foe.y) < foe.r) {
+        b.x = VIEW.w + 99;
+        foe.hp -= 1; foe.flash = 0.12;
+        burst(g, foe.x, foe.y, '#FFD166', 6, 110);
+        g.events.push('hit');
+        if (foe.hp <= 0) killFoe(g, foe);
+      }
+    }
+    if (g.boss && Math.hypot(b.x - g.boss.x, b.y - g.boss.y) < g.boss.r) {
+      const core = Math.hypot(b.x - (g.boss.x - 34), b.y - g.boss.y) < 34;
+      b.x = VIEW.w + 99;
+      g.boss.hp -= core ? 2 : 1;
+      g.boss.flash = 0.1;
+      burst(g, g.boss.x - 40, g.boss.y, core ? '#FFD166' : '#FFF6E5', core ? 12 : 6, 140);
+      g.events.push(core ? 'corehit' : 'hit');
+      if (g.boss.hp <= 0) { bossDown(g); break; }
+    }
   }
-  return earned;
+  g.bullets = g.bullets.filter((b) => b.x < VIEW.w + 40);
+  g.foes = g.foes.filter((f) => !f.dead && f.x > -120);
+  g.birds = g.birds.filter((b) => !b.hit);
+
+  // Enemy shots vs plane (fair small hitbox).
+  for (const s of g.shots) {
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    if (Math.hypot(plane.x - s.x, plane.y - s.y) < 20) {
+      s.x = -999;
+      hurt(g, 'shot');
+      if (g.mode !== 'play') return g;
+    }
+  }
+  g.shots = g.shots.filter((s) => s.x > -60 && s.y > -60 && s.y < VIEW.h + 60);
+
+  // Drops: power capsule upgrades shot, star refuels.
+  for (const d of g.drops) {
+    d.t += dt;
+    d.x -= scroll * 0.7 + 34 * dt;
+    d.y += Math.sin(d.t * 4) * 22 * dt;
+    if (Math.hypot(plane.x - d.x, plane.y - d.y) < 46) {
+      d.x = -999;
+      if (d.kind === 'power') {
+        g.shotLv = Math.min(3, g.shotLv + 1);
+        g.score += 100;
+        g.banner = 'POWER UP!'; g.bannerT = 1.2;
+        g.events.push('power');
+      } else {
+        g.fuel = Math.min(100, g.fuel + 12);
+        g.score += 25;
+        g.events.push('ring');
+      }
+      burst(g, plane.x + 30, plane.y, '#FFD166', 14, 130);
+    }
+  }
+  g.drops = g.drops.filter((d) => d.x > -60);
+
+  if (g.rng() < 0.55) {
+    g.particles.push({
+      x: plane.x - 52, y: plane.y + 8, vx: -90 - g.speed * 0.25, vy: 14,
+      life: 0.5, max: 0.5, color: 'rgba(255,255,255,0.75)', size: 4 + g.rng() * 4,
+    });
+  }
+  return g;
 }
 
-// Cockpit readouts for the HUD, derived from the raw state.
-export function instruments(game) {
+export function missionTier(g) {
+  let tier = null;
+  for (const m of MISSIONS) if (g.ringsGot >= m.rings) tier = m.id;
+  return tier;
+}
+
+export function instruments(g) {
   return {
-    altFt: Math.round((VIEW.h - game.plane.y) * 9),
-    speedKt: Math.round(game.speed * 0.62),
-    heading: Math.round(90 + game.plane.pitch * 38),
-    distM: Math.floor(game.distance),
+    altFt: Math.round((VIEW.h - g.plane.y) * 9),
+    speedKt: Math.round(g.speed * 0.62),
+    heading: Math.round(90 + g.plane.pitch * 38),
+    distM: Math.floor(g.distance),
   };
 }

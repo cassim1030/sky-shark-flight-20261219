@@ -19,18 +19,36 @@ function autopilot(g) {
       }
     }
   }
+  // Aim at the boss core / nearest foe, dodge enemy shots.
+  if (g.boss) targetY = g.boss.y;
+  else {
+    const foe = g.foes.find((f) => f.x > plane.x + 60);
+    if (foe && (!ring || foe.x < ring.x)) targetY = foe.y;
+  }
+  for (const shot of g.shots) {
+    if (shot.x > plane.x && shot.x < plane.x + 330 && Math.abs(shot.y + shot.vy * (shot.x - plane.x) / 208 - plane.y) < 58) {
+      targetY = plane.y + (plane.y < shot.y ? -110 : 110);
+    }
+  }
+  for (const foe of g.foes) {
+    if (foe.x > plane.x && foe.x < plane.x + 150 && Math.abs(foe.y - plane.y) < 64) {
+      targetY = plane.y + (plane.y < foe.y ? -120 : 120);
+    }
+  }
   for (const bird of g.birds) {
     if (bird.x > plane.x && bird.x < plane.x + 190 && Math.abs(bird.y - plane.y) < 56) {
       targetY = plane.y + (plane.y < bird.y ? -90 : 90);
     }
   }
+  targetY = Math.max(125, Math.min(395, targetY));
   return {
     climb: plane.y + plane.vy * 0.22 > targetY + 4,
     throttle: g.fuel > 55 ? 1 : (g.speed > 215 ? -1 : 0),
+    fire: true,
   };
 }
 
-let wins = 0, crashes = 0, rings = 0, score = 0, fuelLeft = 0, dist = 0;
+let wins = 0, crashes = 0, rings = 0, score = 0, fuelLeft = 0, dist = 0, kills = 0;
 const reasons = {};
 const N = 200;
 for (let seed = 1; seed <= N; seed++) {
@@ -42,10 +60,11 @@ for (let seed = 1; seed <= N; seed++) {
   if (g.mode === 'win') { wins++; fuelLeft += g.fuel; }
   else { crashes++; reasons[g.endReason] = (reasons[g.endReason] || 0) + 1; }
   rings += g.ringsGot;
+  kills += g.kills;
   score += g.score;
   dist += Math.min(g.distance, GOAL_M);
 }
 console.log(`sorties ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  crashes ${crashes} ${JSON.stringify(reasons)}`);
-console.log(`avg rings ${(rings / N).toFixed(1)}  avg score ${Math.round(score / N)}  avg distance ${Math.round(dist / N)}m  avg fuel left on wins ${wins ? (fuelLeft / wins).toFixed(0) : 0}`);
+console.log(`avg rings ${(rings / N).toFixed(1)}  avg score ${Math.round(score / N)}  avg distance ${Math.round(dist / N)}m  avg fuel left on wins ${wins ? (fuelLeft / wins).toFixed(0) : 0}  avg kills ${(kills / N).toFixed(1)}`);
 if (wins === 0) { console.error('FAIL: autopilot never wins — game may be impossible'); process.exit(1); }
 console.log('ALL PASS');

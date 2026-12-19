@@ -1,37 +1,9 @@
-// render.js — SKY SHARK sprite renderer (art redo 2026-12-19).
-//
-// Cassim rejected the first procedural-block art: 「角色也要跟像素風的
-// 美圖一樣」「全部都要重做」. Every visible element below is now a
-// sprite cropped from the approved pixel concept art itself (plane +
-// shark pilot, windmill/lighthouse/pine isles, star ring, clouds,
-// waterfall, windmill blades, gull, foreground rocks, cloud sea,
-// title backdrop) — no grey-box blocks anywhere on screen.
-//
-// Skills actually applied:
-// - game-lighting-palettes V2-03 雲海浮島 as a set: HERO #FF7F50,
-//   SKY #62B6CB, MID #457B9D, GROUND #1B3A4B, ACCENT #FFD166 only on
-//   star rings / lamps / lit instruments.
-// - phaser skill patterns, adapted to the kit's plain-canvas engine
-//   (Phaser itself is not bundled: kit dossier + no-CDN rule):
-//   preload manifest, pixelArt rendering (smoothing off in main.js),
-//   scrollFactor parallax layers, depth ordering, camera shake/flash
-//   equivalents, sine tweens for pulse/bob.
-// - opensprite workflow discipline: character is a trimmed
-//   transparent sprite with a fixed pivot (centre), frame size set
-//   before export, atlas-style manifest below. (OpenSprite's webcam
-//   mocap itself does not fit a plane sprite; its cutout/trim/atlas
-//   discipline does.)
-// - pixelfx method for juice: gold palette-ramp particle bursts with
-//   an additive glow layer ('lighter' composite = pixelfx light
-//   buffer), dithered sparkles, draft→render→look→refine loop via
-//   headless screenshots compared against the concept art.
-// - game_level_design: opening tableau teaches (windmill isle +
-//   ring arc), then generated isle/ring/bird placement with the
-//   200-seed autopilot solver proving the route is survivable;
-//   difficulty curve = throttle/fuel pressure, not item count.
-// - game-template smoke-test: first-screen guidance + clickable
-//   start, single-language screens with EN/中文 toggle, five palette
-//   colours in place, screenshots with palette number in HANDOFF.
+// render.js — SKY SHARK renderer. Sprites from the approved pixel
+// concept art (plane/isles/rings/clouds) plus original rubber-hose
+// cartoon monsters & bosses (1930s style, Cassim direction).
+// Palette V2-03 as a set; ACCENT gold only on rings/lamps/bullets.
+// Phaser patterns adapted to plain canvas: preload manifest,
+// pixelArt, parallax scrollFactors, shake/flash, sine tweens.
 
 import { VIEW, GOAL_M, MISSIONS, instruments, missionTier } from './world.js';
 
@@ -49,6 +21,8 @@ const ASSETS = [
   'castle-isle', 'pagoda-isle', 'academy-isle',
   'star-ring', 'cloud', 'cloud2', 'cloud3', 'waterfall', 'blades', 'bird',
   'fg-left', 'fg-right', 'cloud-sea', 'title-bg',
+  'foe-imp', 'foe-mine', 'foe-cloud', 'foe-whale', 'explosion',
+  'boss-cloud', 'boss-whale', 'boss-imp',
 ];
 const IMG = {};
 for (const name of ASSETS) {
@@ -202,6 +176,94 @@ function bird(ctx, b) {
   sprite(ctx, 'bird', b.x, b.y + flap, 52);
 }
 
+// Rubber-hose monsters: squash-and-stretch bob, white hit-flash.
+function foeSprite(ctx, name, x, y, w, t, flash) {
+  const img = IMG[name];
+  if (!ready(img)) return;
+  const h = (w * img.naturalHeight) / img.naturalWidth;
+  const sq = 1 + Math.sin(t * 7) * 0.05;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(2 - sq > 1.05 ? 1 : 1 / sq, sq);
+  if (flash > 0) ctx.filter = 'brightness(2.6) saturate(0.2)';
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+function combat(ctx, g) {
+  for (const foe of g.foes) {
+    foeSprite(ctx, 'foe-' + foe.kind, foe.x, foe.y, foe.w, foe.t, foe.flash);
+    if (foe.hp < foe.maxHp) { // mini HP pips on tanky foes
+      px(ctx, foe.x - 24, foe.y - foe.w * 0.52, 48, 6, PAL.ink);
+      px(ctx, foe.x - 23, foe.y - foe.w * 0.52 + 1, 46 * foe.hp / foe.maxHp, 4, PAL.scarf);
+    }
+  }
+  if (g.boss) {
+    const b = g.boss;
+    foeSprite(ctx, b.kind, b.x, b.y, 252, b.t, b.flash);
+    // Weak-point core: pulsing gold ring (R-Type), x2 damage.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = PAL.accent;
+    ctx.lineWidth = 4;
+    ctx.globalAlpha = 0.65 + Math.sin(g.t * 8) * 0.3;
+    ctx.beginPath(); ctx.arc(b.x - 34, b.y, 30 + Math.sin(g.t * 8) * 4, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // Tracer bullets with glow.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const b of g.bullets) {
+    ctx.strokeStyle = 'rgba(255,160,40,0.75)'; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(b.x - 26, b.y - b.vy * 0.03); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.strokeStyle = '#FFF6E5'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(b.x - 18, b.y - b.vy * 0.02); ctx.lineTo(b.x + 4, b.y); ctx.stroke();
+  }
+  for (const s of g.shots) { // enemy orbs
+    const grad = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, 13);
+    grad.addColorStop(0, '#FFF6E5'); grad.addColorStop(0.45, PAL.hero); grad.addColorStop(1, 'rgba(230,57,70,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 13, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  if (g.muzzle > 0) { // muzzle flash star at the nose
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = PAL.accent;
+    const mx = g.plane.x + 92, my = g.plane.y + 4;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + g.t * 30, r = i % 2 ? 7 : 19;
+      ctx[i ? 'lineTo' : 'moveTo'](mx + Math.cos(a) * r, my + Math.sin(a) * r);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  for (const d of g.drops) {
+    if (d.kind === 'power') { // Gradius-style power capsule
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      px(ctx, -17, -13, 34, 26, PAL.scarf);
+      px(ctx, -17, -13, 34, 6, PAL.heroLight);
+      text(ctx, 'P', 0, 1, 19, '#FFFFFF', 'center');
+      ctx.restore();
+    } else sprite(ctx, 'star-ring', d.x, d.y, 44);
+  }
+  for (const b of g.booms) { // explosion sprite, grows and fades
+    if (b.t < 0) continue;
+    const img = IMG.explosion;
+    if (!ready(img)) continue;
+    const w = 150 * b.scale * (0.55 + b.t * 1.5);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - b.t / 0.55);
+    ctx.drawImage(img, b.x - w / 2, b.y - w / 2, w, w);
+    ctx.restore();
+  }
+  if (g.shotLv >= 3 && g.mode === 'play') { // option follower
+    sprite(ctx, 'plane', g.plane.x - 26, g.plane.y - 74 + Math.sin(g.t * 5) * 4, 52);
+  }
+}
+
 // --- Background: concept sky, far isles, clouds, cloud sea -----------
 function background(ctx, g) {
   const grad = ctx.createLinearGradient(0, 0, 0, VIEW.h);
@@ -332,12 +394,33 @@ function hud(ctx, g, L) {
   px(ctx, 22, VIEW.h - 22, VIEW.w - 44, 7, 'rgba(255,255,255,0.35)');
   px(ctx, 22, VIEW.h - 22, (VIEW.w - 44) * Math.min(1, g.distance / GOAL_M), 7, PAL.accent);
   sprite(ctx, 'plane', 22 + (VIEW.w - 44) * Math.min(1, g.distance / GOAL_M), VIEW.h - 19, 30);
+  text(ctx, 'LEVEL ' + g.level, 66, 84, 19, PAL.cream, 'center');
+  if (g.shotLv > 1) text(ctx, 'SHOT Lv' + g.shotLv, 66, 106, 14, PAL.accent, 'center');
+  if (g.boss) { // boss HP bar with name (Darius/Cuphead)
+    const b = g.boss;
+    text(ctx, '⚠ ' + b.name + ' ⚠', 480, 112, 21, PAL.scarf, 'center');
+    px(ctx, 278, 126, 404, 16, PAL.ink);
+    px(ctx, 281, 129, 398 * Math.max(0, b.hp) / b.maxHp, 10,
+      b.hp <= b.maxHp / 2 ? PAL.scarf : PAL.hero);
+    for (let i = 1; i < 10; i++) px(ctx, 278 + i * 40, 126, 3, 16, PAL.ground);
+  }
+  // Touch FIRE button.
+  const f = BUTTONS.fire;
+  ctx.save();
+  ctx.globalAlpha = 0.78;
+  ctx.fillStyle = PAL.scarf;
+  ctx.beginPath(); ctx.arc(f.x + 44, f.y + 44, 42, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 0.9;
+  ctx.strokeStyle = PAL.accent; ctx.lineWidth = 4; ctx.stroke();
+  ctx.restore();
+  text(ctx, 'FIRE', f.x + 44, f.y + 45, 21, '#FFFFFF', 'center');
 }
 
 export const BUTTONS = {
   start: { x: 360, y: 402, w: 240, h: 56 },
   again: { x: 360, y: 408, w: 240, h: 56 },
   lang: { x: 856, y: 452, w: 88, h: 34 },
+  fire: { x: 852, y: 356, w: 88, h: 88 }, // touch FIRE button
 };
 
 function button(ctx, b, label, t) {
@@ -357,9 +440,10 @@ function titleScreen(ctx, g, L, best) {
   text(ctx, 'SKY SHARK', 480, 96, 58, PAL.accent, 'center');
   text(ctx, L.subtitle, 480, 138, 19, PAL.cream, 'center');
   drawPlane(ctx, 480, 208, -0.06, g.t, false, 1.12);
-  text(ctx, L.how1, 480, 292, 17, PAL.skyLight, 'center');
-  text(ctx, L.how2, 480, 318, 16, PAL.skyLight, 'center');
-  text(ctx, L.mission, 480, 350, 14, PAL.accent, 'center');
+  text(ctx, L.how1, 480, 284, 17, PAL.skyLight, 'center');
+  text(ctx, L.how2, 480, 308, 16, PAL.accent, 'center');
+  text(ctx, L.how3, 480, 332, 15, PAL.skyLight, 'center');
+  text(ctx, L.mission, 480, 358, 14, PAL.accent, 'center');
   button(ctx, BUTTONS.start, L.start, g.t);
   if (best > 0) text(ctx, `${L.best} ${best}`, 480, 492, 17, PAL.cream, 'center');
 }
@@ -396,6 +480,7 @@ export function render(ctx, g, L, best) {
   for (const isle of g.islands) drawIsland(ctx, isle, g.t);
   for (const ring of g.rings) starRing(ctx, ring, g.t);
   for (const b of g.birds) bird(ctx, b);
+  combat(ctx, g);
   // Particles: pixelfx two-layer — colour blocks + additive glow.
   for (const p of g.particles) {
     ctx.save();
@@ -423,6 +508,31 @@ export function render(ctx, g, L, best) {
   if (g.mode === 'play') hud(ctx, g, L);
   if (g.mode === 'title') titleScreen(ctx, g, L, best);
   if (g.mode === 'win' || g.mode === 'crash') endScreen(ctx, g, L, best);
+  if (g.warnT > 0 && Math.floor(g.t * 4) % 2 === 0) { // Darius WARNING
+    px(ctx, 0, 196, VIEW.w, 92, 'rgba(230,57,70,0.88)');
+    px(ctx, 0, 196, VIEW.w, 6, PAL.accent);
+    px(ctx, 0, 282, VIEW.w, 6, PAL.accent);
+    text(ctx, '⚠ WARNING ⚠', 480, 232, 52, '#FFFFFF', 'center');
+    text(ctx, L.warnSub, 480, 268, 17, PAL.cream, 'center');
+  }
+  if (g.bannerT > 0 && g.mode === 'play' && g.clearT <= 0) {
+    text(ctx, g.banner, 480, 168, 44, PAL.accent, 'center');
+  }
+  if (g.clearT > 0) { // MISSION COMPLETE after every boss
+    ctx.save(); ctx.globalAlpha = 0.45; px(ctx, 0, 0, VIEW.w, VIEW.h, PAL.ground); ctx.restore();
+    panel(ctx, 198, 118, 564, 286, 0.92);
+    const pop = 1 + Math.max(0, g.clearT - 2.6) * 0.35;
+    ctx.save();
+    ctx.translate(480, 190); ctx.scale(pop, pop);
+    text(ctx, 'MISSION COMPLETE', 0, 0, 47, PAL.accent, 'center');
+    ctx.restore();
+    text(ctx, '★ ★ ★', 480, 238, 30, PAL.accent, 'center');
+    text(ctx, L.levelClear(g.clearLevel), 480, 278, 21, PAL.cream, 'center');
+    text(ctx, `${L.score}  ${g.score}    ★ ${g.ringsGot}    ${L.kills} ${g.kills}`,
+      480, 316, 20, PAL.skyLight, 'center');
+    text(ctx, g.bossesDown >= 3 ? L.finalClear : L.nextLevel(g.clearLevel + 1),
+      480, 356, 18, PAL.accent, 'center');
+  }
   const b = BUTTONS.lang;
   ctx.save(); ctx.globalAlpha = 0.85; px(ctx, b.x, b.y, b.w, b.h, PAL.ground); ctx.restore();
   px(ctx, b.x, b.y, b.w, 4, PAL.accent);

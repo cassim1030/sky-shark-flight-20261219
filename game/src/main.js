@@ -1,312 +1,277 @@
-// SKY SHARK shell: boots the canvas, translates keyboard / mouse /
-// touch into the world's { climb, throttle } input, runs the frame
-// loop, persists best score and language, and stages the deterministic
-// screenshot scenes. All flight rules live in world.js; all drawing
-// lives in render.js; this file is only glue.
-//
-// Controls: hold Space / mouse / touch to climb, release to dive.
-// Left/Right (or A/D) work the throttle, M mutes, L flips language.
+// main.js — SKY SHARK boot, input, loop, storage, screenshot modes.
+// Hold mouse/touch/W/↑ to climb, SPACE/J/FIRE to shoot, ←/→ throttle.
+// M mute, L language. Best score persists sandbox-safely.
 
 import { createGame, startRun, step } from './world.js';
 import { render, BUTTONS } from './render.js';
 import { ensureAudio, setEngine, sfx, toggleMute } from './audio.js';
 
-// UI copy for both languages. render.js reads these by key, so the
-// key names are the contract; the wording is free to change.
-const TEXT = {
+const STRINGS = {
   en: {
-    langBtn: '中文',
     subtitle: 'Cloud-Isle Flight — get the shark home!',
-    how1: 'HOLD  Space / Mouse / Touch  to climb',
-    how2: '← → throttle · rings = fuel + combo · mind the isles!',
-    mission: 'Mission: reach the lighthouse · ★5 bronze ★12 silver ★20 gold',
-    start: '▶ TAKE OFF',
-    again: '↻ FLY AGAIN',
-    best: 'BEST',
+    how1: 'HOLD  Mouse / Touch / W  to climb',
+    how2: 'SPACE / J / FIRE button — SHOOT the monsters!',
+    how3: '← → throttle · rings = fuel · P capsule = stronger shot',
+    mission: '3 LEVELS · boss at each end · ★5 bronze ★12 silver ★20 gold',
+    warnSub: 'A BOSS IS APPROACHING', kills: 'KILLS',
+    levelClear: (n) => 'LEVEL ' + n + ' CLEAR!',
+    nextLevel: (n) => '▶ LEVEL ' + n + ' — get ready…',
+    finalClear: 'ALL LEVELS CLEAR — HOME AT LAST!',
+    start: '▶ TAKE OFF', again: '↻ FLY AGAIN', best: 'BEST',
     alt: 'ALT', spd: 'SPD', hdg: 'HDG', dist: 'DIST',
     fuel: 'FUEL', hull: 'HULL', score: 'SCORE', combo: 'COMBO',
-    win: '🏠 HOME!',
-    crash: '💥 DOWN!',
-    medal: 'MEDAL',
-    noMedal: 'No medal — chase the rings!',
-    bestCombo: 'best combo',
-    tiers: { bronze: '🥉 BRONZE', silver: '🥈 SILVER', gold: '🥇 GOLD' },
+    win: '🏠 HOME!', crash: '💥 DOWN!',
     reasons: {
       lighthouse: 'You lit the way home before sunset.',
       fuel: 'Out of fuel — grab more star rings!',
       island: 'Clipped a floating isle.',
       bird: 'A gull took the wing off.',
+      foe: 'A sky monster got you.', boss: 'The boss rammed you.',
+      shot: 'Shot down by the boss.',
       cloudsea: 'Ditched in the cloud sea.',
     },
+    bestCombo: 'best combo', medal: 'MEDAL', noMedal: 'No medal — chase the rings!',
+    tiers: { bronze: '🥉 BRONZE', silver: '🥈 SILVER', gold: '🥇 GOLD' },
+    langBtn: '中文',
   },
   zh: {
-    langBtn: 'EN',
     subtitle: '雲海浮島飛行 — 送小鯊魚回家！',
-    how1: '按住 空格 / 滑鼠 / 觸控 上升',
-    how2: '← → 油門 · 星環補油連擊 · 小心浮島！',
-    mission: '任務：抵達燈塔 · ★5 銅 ★12 銀 ★20 金',
-    start: '▶ 起飛',
-    again: '↻ 再飛一次',
-    best: '最佳',
+    how1: '按住 滑鼠 / 觸控 / W 上升',
+    how2: '空格 / J / FIRE 鈕 — 射擊怪物！',
+    how3: '← → 油門 · 星環補油 · P 膠囊強化火力',
+    mission: '共 3 關 · 每關尾 BOSS · ★5 銅 ★12 銀 ★20 金',
+    warnSub: 'BOSS 接近中', kills: '擊墜',
+    levelClear: (n) => '第 ' + n + ' 關 CLEAR！',
+    nextLevel: (n) => '▶ 第 ' + n + ' 關 — 準備…',
+    finalClear: '全關卡 CLEAR — 回到家了！',
+    start: '▶ 起飛', again: '↻ 再飛一次', best: '最佳',
     alt: '高度', spd: '速度', hdg: '航向', dist: '距離',
     fuel: '燃油', hull: '機身', score: '分數', combo: '連擊',
-    win: '🏠 到家了！',
-    crash: '💥 墜機！',
-    medal: '獎牌',
-    noMedal: '還沒獎牌 — 追星環吧！',
-    bestCombo: '最高連擊',
-    tiers: { bronze: '🥉 銅牌', silver: '🥈 銀牌', gold: '🥇 金牌' },
+    win: '🏠 到家了！', crash: '💥 墜機！',
     reasons: {
       lighthouse: '趕在夕陽前點亮了回家的路。',
       fuel: '沒油了 — 多穿星環補油！',
       island: '撞上浮島了。',
       bird: '被海鷗撞壞機翼。',
+      foe: '被天空怪物撞上了。', boss: '被 BOSS 撞上了。',
+      shot: '被 BOSS 的彈幕擊落。',
       cloudsea: '迫降雲海。',
     },
+    bestCombo: '最高連擊', medal: '獎牌', noMedal: '還沒獎牌 — 追星環吧！',
+    tiers: { bronze: '🥉 銅牌', silver: '🥈 銀牌', gold: '🥇 金牌' },
+    langBtn: 'EN',
   },
 };
 
-// Persistence that cannot break the game: inside some sandboxed
-// iframes localStorage throws on access, so every read/write falls
-// back to a plain in-memory map for the session.
-const sessionFallback = new Map();
-const prefs = {
-  read(key) {
-    try {
-      return window.localStorage.getItem(key);
-    } catch {
-      return sessionFallback.has(key) ? sessionFallback.get(key) : null;
-    }
+// Sandbox-safe storage: localStorage may throw in an iframe; fall back
+// to memory so the game never breaks.
+const memoryStore = {};
+const store = {
+  get(key) {
+    try { return window.localStorage.getItem(key); }
+    catch { return key in memoryStore ? memoryStore[key] : null; }
   },
-  write(key, value) {
-    sessionFallback.set(key, value);
-    try {
-      window.localStorage.setItem(key, value);
-    } catch {
-      // Session-only storage is fine; the game must keep flying.
-    }
+  set(key, value) {
+    memoryStore[key] = value;
+    try { window.localStorage.setItem(key, value); } catch { /* memory only */ }
   },
 };
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-ctx.imageSmoothingEnabled = false; // pixel art stays crisp
+ctx.imageSmoothingEnabled = false;
 
-const query = new URLSearchParams(location.search);
-const shotMode = query.get('shot');
-const urlSeed = Number(query.get('seed')) || (Date.now() % 100000);
+const params = new URLSearchParams(location.search);
+const shot = params.get('shot');
+const seed = Number(params.get('seed')) || (Date.now() % 100000);
 
-// Language precedence: explicit ?lang=, then the saved choice, then
-// the browser's own language.
-function pickLanguage() {
-  const fromUrl = query.get('lang');
-  if (fromUrl) return TEXT[fromUrl] ? fromUrl : 'en';
-  const saved = prefs.read('sky-shark-lang');
-  if (saved) return TEXT[saved] ? saved : 'en';
-  const browser = (navigator.language || 'en').toLowerCase();
-  return browser.startsWith('zh') ? 'zh' : 'en';
+let lang = params.get('lang') || store.get('sky-shark-lang') ||
+  ((navigator.language || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+if (!STRINGS[lang]) lang = 'en';
+
+let best = Number(store.get('sky-shark-best')) || 0;
+const game = createGame(seed);
+const input = { climb: false, throttle: 0, fire: false };
+const keys = new Set();
+
+function saveBest() {
+  if (game.score > best) {
+    best = game.score;
+    store.set('sky-shark-best', String(best));
+  }
 }
 
-let language = pickLanguage();
-let bestScore = Number(prefs.read('sky-shark-best')) || 0;
-const game = createGame(urlSeed);
-const heldKeys = new Set();
-let pointerIsDown = false;
-const input = { climb: false, throttle: 0 };
-
-function rememberBest() {
-  if (game.score <= bestScore) return;
-  bestScore = game.score;
-  prefs.write('sky-shark-best', String(bestScore));
-}
-
-function flipLanguage() {
-  language = language === 'en' ? 'zh' : 'en';
-  prefs.write('sky-shark-lang', language);
-}
-
-// Every fresh sortie gets a new sky unless a screenshot seed pinned it.
-function takeOff() {
+function begin() {
   ensureAudio();
   game.seed = (Date.now() % 100000) + 1;
   startRun(game);
   sfx('start');
 }
 
-// --- Pointer input ----------------------------------------------------
-// Canvas coordinates are scaled from CSS pixels to the 960x540 stage
-// so button hit-tests work at any display size.
-function stagePoint(event) {
-  const box = canvas.getBoundingClientRect();
-  return {
-    x: ((event.clientX - box.left) / box.width) * canvas.width,
-    y: ((event.clientY - box.top) / box.height) * canvas.height,
-  };
+function inButton(b, x, y) {
+  return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 }
 
-function inside(rect, point) {
-  return point.x >= rect.x && point.x <= rect.x + rect.w
-    && point.y >= rect.y && point.y <= rect.y + rect.h;
+function canvasPos(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+  };
 }
 
 canvas.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   ensureAudio();
-  pointerIsDown = true;
-  const point = stagePoint(event);
-  if (inside(BUTTONS.lang, point)) {
-    flipLanguage();
+  const { x, y } = canvasPos(event);
+  if (inButton(BUTTONS.lang, x, y)) {
+    lang = lang === 'en' ? 'zh' : 'en';
+    store.set('sky-shark-lang', lang);
     sfx('click');
     return;
   }
-  const onTitle = game.mode === 'title' && inside(BUTTONS.start, point);
-  const onResults = (game.mode === 'win' || game.mode === 'crash')
-    && inside(BUTTONS.again, point);
-  if (onTitle || onResults) {
-    takeOff();
-    return;
-  }
+  if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { begin(); return; }
+  if ((game.mode === 'win' || game.mode === 'crash') && inButton(BUTTONS.again, x, y)) { begin(); return; }
+  if (game.mode === 'play' && inButton(BUTTONS.fire, x, y)) { fireHeld = true; return; }
   input.climb = true;
 });
-
-function releasePointer() {
-  pointerIsDown = false;
-  input.climb = false;
-}
-window.addEventListener('pointerup', releasePointer);
-canvas.addEventListener('pointerleave', releasePointer);
-
-// --- Keyboard input ---------------------------------------------------
-const SCROLL_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+window.addEventListener('pointerup', () => { input.climb = false; fireHeld = false; });
+canvas.addEventListener('pointerleave', () => { input.climb = false; });
 
 window.addEventListener('keydown', (event) => {
-  if (SCROLL_KEYS.has(event.code)) event.preventDefault();
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
+    event.preventDefault();
+  }
   ensureAudio();
-  heldKeys.add(event.code);
+  keys.add(event.code);
   if (event.code === 'KeyM') toggleMute();
-  if (event.code === 'KeyL') flipLanguage();
-  const wantsLaunch = event.code === 'Space' || event.code === 'Enter';
-  if (wantsLaunch && game.mode !== 'play') takeOff();
+  if (event.code === 'KeyL') {
+    lang = lang === 'en' ? 'zh' : 'en';
+    store.set('sky-shark-lang', lang);
+  }
+  if ((event.code === 'Space' || event.code === 'Enter') && game.mode !== 'play') begin();
 });
-window.addEventListener('keyup', (event) => {
-  heldKeys.delete(event.code);
+window.addEventListener('keyup', (event) => keys.delete(event.code));
+
+let fireHeld = false;
+function pollKeys() {
+  input.climb = pointerHeld || keys.has('ArrowUp') || keys.has('KeyW');
+  input.fire = fireHeld || keys.has('Space') || keys.has('KeyJ');
+  input.throttle = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) +
+    (keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : 0);
+}
+let pointerHeld = false;
+canvas.addEventListener('pointerdown', (event) => {
+  const { x, y } = canvasPos(event);
+  if (!(game.mode === 'play' && inButton(BUTTONS.fire, x, y))) pointerHeld = true;
 });
+window.addEventListener('pointerup', () => { pointerHeld = false; });
 
-// Fold the raw devices into the two-axis input the world consumes.
-function sampleInput() {
-  const climbing = pointerIsDown
-    || heldKeys.has('Space')
-    || heldKeys.has('ArrowUp')
-    || heldKeys.has('KeyW');
-  const pushing = heldKeys.has('ArrowRight') || heldKeys.has('KeyD');
-  const easing = heldKeys.has('ArrowLeft') || heldKeys.has('KeyA');
-  input.climb = climbing;
-  input.throttle = (pushing ? 1 : 0) - (easing ? 1 : 0);
-}
-
-// --- Screenshot staging -----------------------------------------------
-// ?shot=title|play|end&seed=N flies the real simulation to a
-// representative moment, then freezes input so captures are stable.
-function stageTitleShot() {
-  startRun(game);
-  game.mode = 'title';
-  for (let frame = 0; frame < 90; frame += 1) {
-    step(game, { climb: frame % 40 < 18, throttle: 0 }, 1 / 60);
-  }
-  game.mode = 'title';
-}
-
-function stagePlayShot() {
-  startRun(game);
-  // Ring-seeking autopilot pre-flight, then a hand-dressed tableau so
-  // the cover frame shows plane, rings, isles and a gull together.
-  for (let frame = 0; frame < 240; frame += 1) {
-    const nextRing = game.rings.find((ring) => !ring.got && ring.x > game.plane.x);
-    const climb = nextRing ? game.plane.y > nextRing.y + 6 : game.plane.y > 260;
-    step(game, { climb, throttle: 0 }, 1 / 60);
-    if (game.mode !== 'play') break;
-  }
-  game.mode = 'play';
-  game.hull = 3;
-  game.plane.y = 238;
-  game.plane.vy = -40;
-  game.islands = [
-    { x: 612, w: 238, h: 218, kind: 'castle', top: false, y: 348, seed: 7, spin: 0.7 },
-    { x: -96, w: 176, h: 196, kind: 'lighthouse', top: false, y: 370, seed: 11, spin: 0 },
-    { x: 1080, w: 190, h: 150, kind: 'torii', top: false, y: 416, seed: 23, spin: 0 },
-  ];
-  game.rings = [0, 1, 2].map((i) => ({
-    x: 430 + i * 150,
-    y: 212 - i * 30,
-    r: 30,
-    got: false,
-    missed: false,
-    pulse: i * 1.3,
-  }));
-  game.birds = [{ x: 560, y: 120, vx: 60, flap: 2, hit: false }];
-  game.score = Math.max(game.score, 120);
-  game.combo = Math.max(game.combo, 3);
-  game.ringsGot = Math.max(game.ringsGot, 4);
-  game.distance = Math.max(game.distance, 640);
-}
-
-function stageEndShot() {
-  startRun(game);
-  game.distance = 2599;
-  game.ringsGot = 14;
-  game.combo = 6;
-  game.bestCombo = 8;
-  game.score = 640;
-  game.fuel = 46;
-  step(game, { climb: true, throttle: 0 }, 0.2);
-  rememberBest();
-}
-
-if (shotMode) {
-  game.seed = urlSeed;
-  if (shotMode === 'title') stageTitleShot();
-  else if (shotMode === 'play') stagePlayShot();
-  else if (shotMode === 'end') stageEndShot();
-}
-
-// --- Frame loop -------------------------------------------------------
-// World events become sound here; the shell owns no game rules.
-function playEventSounds() {
-  for (const eventName of game.events) {
-    if (eventName === 'ring') sfx('ring', game.combo);
-    else if (eventName.startsWith('hurt')) sfx('hurt');
-    else if (eventName === 'crash') sfx('crash');
-    else if (eventName === 'win') sfx('win');
+// Deterministic screenshot staging (?shot=title|play|end&seed=1):
+// real game code, pre-flown to a representative moment.
+function stageShot() {
+  game.seed = seed;
+  if (shot === 'title') {
+    startRun(game);
+    game.mode = 'title';
+    for (let i = 0; i < 90; i++) step(game, { climb: i % 40 < 18, throttle: 0 }, 1 / 60);
+    game.mode = 'title';
+  } else if (shot === 'play') {
+    startRun(game);
+    // Pre-fly with a ring-seeking autopilot, then settle into the
+    // opening tableau so the cover shows plane, rings and isles.
+    for (let i = 0; i < 240; i++) {
+      const target = game.rings.find((r) => !r.got && r.x > game.plane.x);
+      const climb = target ? game.plane.y > target.y + 6 : game.plane.y > 260;
+      step(game, { climb, throttle: 0 }, 1 / 60);
+      if (game.mode !== 'play') break;
+    }
+    game.mode = 'play';
+    game.hull = 3;
+    game.plane.y = 238;
+    game.plane.vy = -40;
+    game.islands = [
+      { x: 612, w: 238, h: 218, kind: 'castle', top: false, y: 348, seed: 7, spin: 0.7 },
+      { x: -96, w: 176, h: 196, kind: 'lighthouse', top: false, y: 370, seed: 11, spin: 0 },
+      { x: 1080, w: 190, h: 150, kind: 'torii', top: false, y: 416, seed: 23, spin: 0 },
+    ];
+    game.rings = [0, 1, 2].map((i) => ({
+      x: 430 + i * 150, y: 212 - i * 30, r: 30, got: false, missed: false, pulse: i * 1.3,
+    }));
+    game.birds = [{ x: 560, y: 120, vx: 60, flap: 2, hit: false }];
+    game.level = 2; game.shotLv = 3; game.muzzle = 0.05;
+    game.foes = [
+      { kind: 'imp', x: 500, y: 150, baseY: 150, hp: 1, maxHp: 1, r: 34, w: 84, vx: 95, t: 1, flash: 0, dead: false },
+      { kind: 'mine', x: 600, y: 420, baseY: 330, hp: 2, maxHp: 2, r: 36, w: 88, vx: 55, t: 2, flash: 0, dead: false },
+      { kind: 'cloud', x: 470, y: 400, baseY: 400, hp: 2, maxHp: 3, r: 46, w: 112, vx: 70, t: 3, flash: 0.1, dead: false },
+    ];
+    game.boss = { kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 17, maxHp: 28,
+      score: 800, x: 765, y: 245, t: 2, atkIn: 9, flash: 0, r: 92 };
+    game.bullets = [0, 1, 2, 3].map((i) => ({ x: 345 + i * 88, y: 230 - i * 4, vx: 740, vy: 0 }));
+    game.shots = [{ x: 620, y: 200, vx: -255, vy: 30 }, { x: 560, y: 300, vx: -255, vy: -20 }];
+    game.booms = [{ x: 565, y: 145, t: 0.12, scale: 1.0 }];
+    game.drops = [{ x: 400, y: 330, kind: 'power', t: 1 }];
+    game.score = Math.max(game.score, 120);
+    game.combo = Math.max(game.combo, 3);
+    game.ringsGot = Math.max(game.ringsGot, 4);
+    game.distance = Math.max(game.distance, 640);
+  } else if (shot === 'clear') {
+    startRun(game);
+    game.level = 1; game.bossesDown = 1; game.clearLevel = 1; game.clearT = 2.4;
+    game.score = 1450; game.ringsGot = 9; game.kills = 17; game.distance = 820;
+    game.foes = [{ kind: 'imp', x: 700, y: 140, baseY: 140, hp: 1, maxHp: 1, r: 34, w: 84, vx: 95, t: 1, flash: 0, dead: false }];
+    game.booms = [{ x: 760, y: 250, t: 0.15, scale: 1.8 }];
+  } else if (shot === 'end') {
+    startRun(game);
+    game.distance = 2499; game.bossesDown = 3; game.level = 3;
+    game.clearLevel = 3; game.clearT = 0.01; game.kills = 41;
+    game.ringsGot = 14;
+    game.combo = 6;
+    game.bestCombo = 8;
+    game.score = 640;
+    game.fuel = 46;
+    step(game, { climb: true, throttle: 0 }, 0.2);
+    saveBest();
   }
 }
+if (shot) stageShot();
 
-let previousStamp = performance.now();
+let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.033, (now - previousStamp) / 1000);
-  previousStamp = now;
-  if (shotMode) {
-    game.t += dt; // keep water/cloud animation alive in captures
-  } else {
-    sampleInput();
-    const modeBefore = game.mode;
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  if (!shot) {
+    pollKeys();
+    const before = game.mode;
     step(game, input, dt);
-    playEventSounds();
-    if (modeBefore === 'play' && game.mode !== 'play') rememberBest();
+    for (const ev of game.events) {
+      if (ev === 'ring') sfx('ring', game.combo);
+      else if (ev === 'shot') sfx('shot');
+      else if (ev === 'hit' || ev === 'feather') sfx('hit');
+      else if (ev === 'corehit') sfx('corehit');
+      else if (ev === 'boom') sfx('boom');
+      else if (ev === 'bossdown') sfx('bossdown');
+      else if (ev === 'warning') sfx('warning');
+      else if (ev === 'power') sfx('power');
+      else if (ev.startsWith('hurt')) sfx('hurt');
+      else if (ev === 'crash') sfx('crash');
+      else if (ev === 'win') sfx('win');
+    }
+    if (before === 'play' && game.mode !== 'play') saveBest();
     setEngine(game.mode === 'play', game.speed);
+  } else {
+    game.t += dt;
   }
-  render(ctx, game, TEXT[language], bestScore);
+  render(ctx, game, STRINGS[lang], best);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// Read-only snapshot for headless playtests.
+// Test hook for headless playtests (read-only state snapshot).
 window.__skyShark = () => ({
-  mode: game.mode,
-  score: game.score,
-  rings: game.ringsGot,
-  fuel: Math.round(game.fuel),
-  hull: game.hull,
-  distance: Math.floor(game.distance),
-  combo: game.combo,
-  best: bestScore,
+  mode: game.mode, score: game.score, rings: game.ringsGot,
+  fuel: Math.round(game.fuel), hull: game.hull,
+  distance: Math.floor(game.distance), combo: game.combo, best,
+  level: game.level, kills: game.kills, shotLv: game.shotLv,
+  bossHp: game.boss ? game.boss.hp : null, clearT: game.clearT,
 });
