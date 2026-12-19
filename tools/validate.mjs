@@ -51,23 +51,35 @@ function autopilot(g) {
   };
 }
 
-let wins = 0, crashes = 0, rings = 0, score = 0, fuelLeft = 0, dist = 0, kills = 0;
+let wins = 0, timeouts = 0, rings = 0, score = 0, fuelLeft = 0, dist = 0, kills = 0;
+let continues = 0, levelRegressions = 0;
 const reasons = {};
 const N = 200;
 for (let seed = 1; seed <= N; seed++) {
   const g = createGame(seed * 7919);
   startRun(g);
-  for (let i = 0; i < 60 * 180 && g.mode === 'play'; i++) {
+  let maxLevel = 1;
+  for (let i = 0; i < 60 * 240 && g.mode === 'play'; i++) {
     step(g, autopilot(g), 1 / 60);
+    if (g.level < maxLevel) levelRegressions++;
+    maxLevel = Math.max(maxLevel, g.level);
+    for (const ev of g.events) {
+      if (ev.startsWith('respawn:')) {
+        const why = ev.slice('respawn:'.length);
+        reasons[why] = (reasons[why] || 0) + 1;
+      }
+    }
   }
   if (g.mode === 'win') { wins++; fuelLeft += g.fuel; }
-  else { crashes++; reasons[g.endReason] = (reasons[g.endReason] || 0) + 1; }
+  else timeouts++;
+  continues += g.continues;
   rings += g.ringsGot;
   kills += g.kills;
   score += g.score;
   dist += Math.min(g.distance, GOAL_M);
 }
-console.log(`sorties ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  crashes ${crashes} ${JSON.stringify(reasons)}`);
-console.log(`avg rings ${(rings / N).toFixed(1)}  avg score ${Math.round(score / N)}  avg distance ${Math.round(dist / N)}m  avg fuel left on wins ${wins ? (fuelLeft / wins).toFixed(0) : 0}  avg kills ${(kills / N).toFixed(1)}`);
+console.log(`sorties ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  timeouts ${timeouts}  respawns ${continues} ${JSON.stringify(reasons)}  level regressions ${levelRegressions}`);
+console.log(`avg rings ${(rings / N).toFixed(1)}  avg score ${Math.round(score / N)}  avg distance ${Math.round(dist / N)}m  avg fuel left on wins ${wins ? (fuelLeft / wins).toFixed(0) : 0}  avg kills ${(kills / N).toFixed(1)}  avg continues ${(continues / N).toFixed(2)}`);
+if (levelRegressions > 0) { console.error('FAIL: respawn sent a run back a level'); process.exit(1); }
 if (wins === 0) { console.error('FAIL: autopilot never wins — game may be impossible'); process.exit(1); }
 console.log('ALL PASS');

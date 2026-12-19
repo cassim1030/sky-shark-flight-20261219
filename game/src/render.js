@@ -67,6 +67,10 @@ export const BUTTONS = {
   diffEasy: { x: 306, y: 354, w: 104, h: 30 },
   diffNormal: { x: 428, y: 354, w: 104, h: 30 },
   diffHard: { x: 550, y: 354, w: 104, h: 30 },
+  pause: { x: 892, y: 72, w: 52, h: 52 },
+  resume: { x: 360, y: 238, w: 240, h: 52 },
+  restart: { x: 360, y: 304, w: 240, h: 52 },
+  toTitle: { x: 360, y: 370, w: 240, h: 52 },
 };
 
 /* ------------------------------------------------------------------ */
@@ -587,6 +591,15 @@ function roundButton(ctx, rect, radius, fill, alpha, caption, captionSize, rimAl
 function paintTouchButtons(ctx, g) {
   roundButton(ctx, BUTTONS.fire, 42, PAL.scarf, 0.78, 'FIRE', 21, 0.9);
   roundButton(ctx, BUTTONS.bomb, 30, PAL.ground, g.bombs > 0 ? 0.8 : 0.35, 'BOMB', 14);
+  // Pause button under the HUD strip, reachable by thumb or mouse.
+  const p = BUTTONS.pause;
+  ctx.save();
+  ctx.globalAlpha = 0.82;
+  box(ctx, p.x, p.y, p.w, p.h, PAL.ground);
+  ctx.restore();
+  box(ctx, p.x, p.y, p.w, 4, PAL.accent);
+  box(ctx, p.x + 15, p.y + 14, 8, 24, PAL.cream);
+  box(ctx, p.x + 29, p.y + 14, 8, 24, PAL.cream);
 }
 
 function paintBossBar(ctx, g) {
@@ -657,6 +670,9 @@ function paintHud(ctx, g, L) {
     box(ctx, 26, 162, 80 * Math.max(0, g.chainT / 3), 4, PAL.accent);
   }
   if (g.grazes > 0) centred(ctx, 'GRAZE ' + g.grazes, 66, 182, 13, PAL.skyLight);
+  // Unlimited continues, counted: respawn stays on the same level.
+  centred(ctx, L.continues + ' ×' + g.continues, 66, 206, 13,
+    g.respawnT > 0 ? PAL.accent : PAL.skyLight);
 
   paintBossBar(ctx, g);
   paintTouchButtons(ctx, g);
@@ -708,10 +724,12 @@ function paintTitle(ctx, g, L, best) {
   drawPlane(ctx, 480, 208, -0.06, g.t, false, 1.12);
 
   const briefing = [
-    [L.how1, 284, 17, PAL.skyLight],
-    [L.how2, 308, 16, PAL.accent],
-    [L.how3, 326, 15, PAL.skyLight],
-    [L.how4, 346, 14, PAL.accent],
+    [L.how1, 264, 16, PAL.skyLight],
+    [L.how2, 283, 15, PAL.accent],
+    [L.how3, 300, 14, PAL.skyLight],
+    [L.how4, 315, 13, PAL.accent],
+    [L.how5, 329, 12, PAL.skyLight],
+    [L.how6, 342, 12, PAL.accent],
   ];
   for (const [line, y, size, colour] of briefing) centred(ctx, line, 480, y, size, colour);
 
@@ -733,7 +751,7 @@ function paintTitle(ctx, g, L, best) {
 }
 
 function paintResults(ctx, g, L, best) {
-  const won = g.mode === 'win';
+  const won = true; // win only: downed planes respawn, never crash out
   const art = sprites.get('title-bg');
   if (loaded(art)) {
     ctx.save();
@@ -743,7 +761,7 @@ function paintResults(ctx, g, L, best) {
   }
 
   plate(ctx, 248, 92, 464, 292, 0.88);
-  centred(ctx, won ? L.win : L.crash, 480, 140, 42, won ? PAL.accent : PAL.hero);
+  centred(ctx, L.win, 480, 140, 42, PAL.accent);
   centred(ctx, L.reasons[g.endReason] || '', 480, 178, 17, PAL.cream);
 
   const tier = missionTier(g);
@@ -753,7 +771,8 @@ function paintResults(ctx, g, L, best) {
   const rows = [
     L.score + '  ' + g.score,
     '★ ' + g.ringsGot + '   ' + L.bestCombo + ' x' + g.bestCombo,
-    L.dist + '  ' + Math.floor(g.distance) + ' / ' + GOAL_M + ' M',
+    L.dist + '  ' + Math.floor(g.distance) + ' / ' + GOAL_M + ' M   ' +
+      L.continues + ' ×' + g.continues,
     medalLine,
     L.best + '  ' + best,
   ];
@@ -804,6 +823,21 @@ function paintMissionComplete(ctx, g, L) {
   );
 }
 
+// Pause overlay: dimmed frozen world, plate, three choices.
+function paintPause(ctx, g, L) {
+  if (!g.paused) return;
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  box(ctx, 0, 0, VIEW.w, VIEW.h, PAL.ground);
+  ctx.restore();
+  plate(ctx, 298, 108, 364, 336, 0.94);
+  centred(ctx, '⏸ ' + L.paused, 480, 162, 40, PAL.accent);
+  centred(ctx, 'LEVEL ' + g.level + ' · ' + L.score + ' ' + g.score, 480, 204, 17, PAL.skyLight);
+  paintBigButton(ctx, BUTTONS.resume, L.resume, 0);
+  paintBigButton(ctx, BUTTONS.restart, L.restartLevel, 0);
+  paintBigButton(ctx, BUTTONS.toTitle, L.toTitle, 0);
+}
+
 function paintLanguageToggle(ctx, L) {
   const rect = BUTTONS.lang;
   ctx.save();
@@ -850,12 +884,13 @@ export function render(ctx, g, L, best) {
 
   if (g.mode === 'play') paintHud(ctx, g, L);
   if (g.mode === 'title') paintTitle(ctx, g, L, best);
-  if (g.mode === 'win' || g.mode === 'crash') paintResults(ctx, g, L, best);
+  if (g.mode === 'win') paintResults(ctx, g, L, best);
 
   paintWarning(ctx, g, L);
   if (g.bannerT > 0 && g.mode === 'play' && g.clearT <= 0) {
     centred(ctx, g.banner, 480, 168, 44, PAL.accent);
   }
   paintMissionComplete(ctx, g, L);
+  paintPause(ctx, g, L);
   paintLanguageToggle(ctx, L);
 }

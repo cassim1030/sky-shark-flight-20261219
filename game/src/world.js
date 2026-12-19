@@ -8,6 +8,14 @@
 // Steam shmup borrowings: smart bomb + graze/chain scoring
 // (Danmaku Unlimited), difficulty select (Sine Mora EX / Sky Force),
 // hitstop juice (Jets'n'Guns 2), between-level rewards (Sky Force).
+// No crash game-over (Cassim playtest fix): hull zero, empty fuel or
+// ditching in the cloud sea respawns at the current level checkpoint
+// (level start, or boss entry during a boss fight) with hull/fuel
+// refilled, chain reset, a score penalty and 2 s invincibility.
+// Continues are unlimited and counted on the HUD, so dying on
+// level 2 never sends the player back to level 1.
+// Pause (Cassim playtest): P / Esc / on-screen button freezes the
+// world; the overlay offers resume, restart-this-level and title.
 
 export const VIEW = { w: 960, h: 540 };
 export const GOAL_M = 2500;
@@ -46,7 +54,7 @@ export const DIFFS = {
 };
 export function createGame(seed = 1, diff = 'normal') {
   return {
-    mode: 'title', // title | play | win | crash
+    mode: 'title', // title | play | win (no crash: respawn instead)
     t: 0, seed, rng: makeRng(seed), diff: DIFFS[diff] ? diff : 'normal',
     plane: { x: 215, y: 250, vy: 0, pitch: 0 },
     speed: 210, distance: 0, fuel: 100, hull: 3, invuln: 0,
@@ -59,6 +67,8 @@ export function createGame(seed = 1, diff = 'normal') {
     fireIn: 0, muzzle: 0, shotLv: 1, kills: 0,
     banner: '', bannerT: 0, clearT: 0, clearLevel: 0,
     bombs: 2, chain: 0, chainT: 0, bestChain: 0, grazes: 0, hitstop: 0, bombFlash: 0,
+    continues: 0, respawnT: 0, respawnWhy: '', checkpointM: 0,
+    paused: false,
   };
 }
 
@@ -143,19 +153,88 @@ function hurt(g, why) {
   if (g.shotLv > 1) g.shotLv -= 1; // hit = lose one power level
   burst(g, g.plane.x, g.plane.y, '#FF7F50', 18, 170);
   g.events.push('hurt:' + why);
-  if (g.hull <= 0) endRun(g, 'crash', why);
+  if (g.hull <= 0) respawn(g, why);
+}
+
+// Checkpoint respawn, never a crash back to level 1: during a boss
+// fight the checkpoint is the boss entry (boss resets to full HP),
+// otherwise it is the start of the current level. Hull and fuel
+// refill, the chain resets, score pays a penalty, and the plane
+// re-enters mid-sky with 2 s invincibility. Continues are counted.
+export const RESPAWN_PENALTY = 300;
+function respawn(g, why) {
+  const bossGate = BOSSES[g.bossesDown];
+  const atBoss = Boolean(g.boss || g.warnT > 0);
+  g.continues += 1;
+  g.score = Math.max(0, g.score - RESPAWN_PENALTY);
+  g.combo = 0;
+  g.chain = 0; g.chainT = 0;
+  g.hull = 3;
+  g.fuel = 100;
+  g.invuln = 2;
+  g.respawnT = 2;
+  g.respawnWhy = why;
+  g.speed = 210;
+  g.plane.x = 215; g.plane.y = 250; g.plane.vy = 0; g.plane.pitch = 0;
+  g.distance = atBoss && bossGate ? bossGate.at : g.checkpointM;
+  g.boss = null;
+  g.warnT = 0;
+  g.foes.length = 0;
+  g.shots.length = 0;
+  g.bullets.length = 0;
+  g.birds.length = 0;
+  g.drops.length = 0;
+  g.islands = g.islands.filter((i) => i.x > 520);
+  g.foeIn = Math.max(g.foeIn, 2.4);
+  g.ringIn = Math.min(g.ringIn, 0.8);
+  g.shake = 12;
+  g.flash = 0.4;
+  g.banner = 'RESPAWN — LEVEL ' + g.level;
+  g.bannerT = 2;
+  burst(g, g.plane.x, g.plane.y, '#FFD166', 34, 220);
+  g.events.push('respawn:' + why);
+}
+
+// Pause-menu actions. Restart replays the current level from its
+// checkpoint (boss progress for this level resets, earlier levels
+// stay cleared); title returns to the title screen.
+export function restartLevel(g) {
+  g.paused = false;
+  g.mode = 'play';
+  g.bossesDown = g.level - 1;
+  g.boss = null;
+  g.warnT = 0;
+  g.clearT = 0;
+  g.distance = g.checkpointM;
+  g.hull = 3;
+  g.fuel = 100;
+  g.invuln = 2;
+  g.speed = 210;
+  g.plane.x = 215; g.plane.y = 250; g.plane.vy = 0; g.plane.pitch = 0;
+  g.combo = 0; g.chain = 0; g.chainT = 0;
+  g.foes.length = 0; g.shots.length = 0; g.bullets.length = 0;
+  g.birds.length = 0; g.drops.length = 0;
+  g.islands = g.islands.filter((i) => i.x > 520);
+  g.foeIn = Math.max(g.foeIn, 2.4);
+  g.banner = 'LEVEL ' + g.level;
+  g.bannerT = 2;
+  g.events.push('restart');
+}
+
+export function toTitle(g) {
+  g.paused = false;
+  g.mode = 'title';
+  g.boss = null;
+  g.warnT = 0;
+  g.clearT = 0;
+  g.events.push('title');
 }
 
 function endRun(g, mode, reason) {
   g.mode = mode;
   g.endReason = reason;
-  if (mode === 'win') {
-    g.score += Math.round(g.fuel) * 2 + g.hull * 150;
-    burst(g, g.plane.x + 60, g.plane.y, '#FFD166', 40, 220);
-  } else {
-    burst(g, g.plane.x, g.plane.y, '#FF7F50', 42, 240);
-    g.shake = 14;
-  }
+  g.score += Math.round(g.fuel) * 2 + g.hull * 150;
+  burst(g, g.plane.x + 60, g.plane.y, '#FFD166', 40, 220);
   g.events.push(mode);
 }
 
@@ -229,6 +308,7 @@ function stepBoss(g, dt) {
 // input: { climb:boolean, throttle:-1|0|1, fire:boolean }
 export function step(g, input, dt) {
   g.events.length = 0;
+  if (g.paused) return g; // frozen: no timers, no motion, no fuel burn
   g.t += dt;
   for (const p of g.particles) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt;
@@ -240,6 +320,7 @@ export function step(g, input, dt) {
   g.flash = Math.max(0, g.flash - dt);
   g.muzzle = Math.max(0, g.muzzle - dt);
   g.bannerT = Math.max(0, g.bannerT - dt);
+  g.respawnT = Math.max(0, g.respawnT - dt);
   if (g.mode !== 'play') return g;
   g.bombFlash = Math.max(0, g.bombFlash - dt);
   if (g.hitstop > 0) { g.hitstop -= dt; dt *= 0.12; } // freeze-frame juice
@@ -274,6 +355,7 @@ export function step(g, input, dt) {
     if (g.clearT <= 0) {
       if (g.bossesDown >= 3) { endRun(g, 'win', 'lighthouse'); return g; }
       g.level = g.bossesDown + 1;
+      g.checkpointM = g.distance; // respawn returns here, this level
       g.banner = 'LEVEL ' + g.level; g.bannerT = 2;
       g.events.push('level');
     }
@@ -284,14 +366,14 @@ export function step(g, input, dt) {
   g.speed = clamp(g.speed + input.throttle * 190 * dt, 140, 330);
   const burn = (3.0 + Math.max(0, g.speed - 200) / 34) * (g.boss ? 0.55 : 1);
   g.fuel = Math.max(0, g.fuel - burn * dt);
-  if (g.fuel <= 0) { endRun(g, 'crash', 'fuel'); return g; }
+  if (g.fuel <= 0) { respawn(g, 'fuel'); return g; }
 
   const lift = input.climb ? -780 : 540;
   plane.vy = clamp(plane.vy + lift * dt, -285, 305);
   plane.y += plane.vy * dt;
   plane.pitch = clamp(plane.vy / 900, -0.38, 0.42);
   if (plane.y < 46) { plane.y = 46; plane.vy = Math.max(plane.vy, 0); }
-  if (plane.y > VIEW.h - 58) { endRun(g, 'crash', 'cloudsea'); return g; }
+  if (plane.y > VIEW.h - 58) { respawn(g, 'cloudsea'); return g; }
   g.invuln = Math.max(0, g.invuln - dt);
 
   // Boss gate: WARNING, then the boss; distance pauses during fight.

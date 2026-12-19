@@ -20,6 +20,7 @@ each ending in a boss fight, threading golden star rings for fuel.
 | 油門 Throttle | **← / →**（快一點到，但耗油更多） |
 | 射擊 Fire | 按住 **SPACE** / **J** |
 | 炸彈 Bomb | **X** / **K**（全屏清彈＋重創，數量有限） |
+| 暫停 Pause | **P** / **Esc**（選單：繼續／重玩本關／回標題，暫停時靜音） |
 | 難度 Difficulty | 標題畫面點選或 **1 / 2 / 3**（簡單／普通／困難） |
 | 語言 Language | **L** 或右下角「中文 / EN」鈕 |
 | 靜音 Mute | **M** |
@@ -29,6 +30,7 @@ each ending in a boss fight, threading golden star rings for fuel.
 - **按住畫面**上升、**放開**下降（hold screen to climb, release to fall）
 - 按住右下角紅色 **FIRE** 鈕射擊（hold the red FIRE button to shoot）
 - 點 **BOMB** 鈕放全屏炸彈；標題畫面點選難度（tap BOMB; tap difficulty on title）
+- 點右上 **⏸** 鈕暫停，選單可繼續／重玩本關／回標題（tap ⏸ to pause; resume / restart level / title）
 - 右下角「中文 / EN」鈕切換語言（corner button toggles language）
 
 ### 目標與規則 Goal & rules
@@ -40,9 +42,12 @@ each ending in a boss fight, threading golden star rings for fuel.
 - **星環 Star rings**：穿過補燃油並累積連擊分數，漏掉連擊歸零。
 - **P 膠囊 P capsule**：強化火力（單發 → 雙發 → 三向散射＋
   跟隨機），受擊降一級。
-- **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格；**燃油 Fuel**
-  耗盡或掉入雲海也結束。HUD 顯示 ALT / SPD / HDG / DIST、
-  燃油、機身、分數與連擊。
+- **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格。**沒有墜機
+  結束**：機身歸零、**燃油 Fuel** 耗盡或掉入雲海，都在本關
+  檢查點重生（BOSS 戰中在 BOSS 入口重生、BOSS 血量重置），
+  機身與燃油補滿、2 秒無敵、連鎖歸零並扣 300 分；續關不限
+  次數，HUD 顯示續關次數——第二關被擊落不會回到第一關。
+  HUD 顯示 ALT / SPD / HDG / DIST、燃油、機身、分數與連擊。
 - **擦彈與連鎖 Graze & chain**：貼近敵彈擦過得分並延長連鎖；
   連續擊墜累積 CHAIN 倍率（最高 ×5），受擊歸零、放炸彈減半。
   擊破 BOSS 補 1 顆炸彈（上限 3）。
@@ -64,7 +69,8 @@ lighthouse / waterfall isles, dark foreground silhouettes.
 
 `node tools/validate.mjs` flies a shooting autopilot (aims at foes
 and boss cores, dodges shots) through 200 seeded sorties: it clears
-all 3 bosses and wins 198/200, averaging 14.8 rings and 30.9 kills.
+all 3 bosses and wins 200/200, averaging 14.9 rings and 31.1 kills
+(respawn version, 1 continue across 200 sorties, 0 level regressions).
 A sortie lasts about 75 seconds.
 
 Screenshots in `screenshots/` are real headless-Chromium renders

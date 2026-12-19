@@ -1,10 +1,11 @@
 // main.js — SKY SHARK boot, input, loop, storage, screenshot modes.
 // Hold mouse/touch/W/↑ to climb, SPACE/J/FIRE to shoot, ←/→ throttle.
-// M mute, L language. Best score persists sandbox-safely.
+// P/Esc or the on-screen button pauses (resume / restart level /
+// title). M mute, L language. Best score persists sandbox-safely.
 
-import { createGame, startRun, step } from './world.js';
+import { createGame, startRun, step, restartLevel, toTitle } from './world.js';
 import { render, BUTTONS } from './render.js';
-import { ensureAudio, setEngine, sfx, toggleMute } from './audio.js';
+import { ensureAudio, setEngine, setPauseMute, sfx, toggleMute } from './audio.js';
 
 const STRINGS = {
   en: {
@@ -13,6 +14,11 @@ const STRINGS = {
     how2: 'SPACE / J / FIRE button — SHOOT the monsters!',
     how3: '← → throttle · rings = fuel · P capsule = stronger shot',
     how4: 'X / BOMB = smart bomb · graze bullets = chain score!',
+    how5: 'Downed? Respawn at this level — never back to level 1!',
+    how6: 'P / Esc / ⏸ button = pause menu',
+    paused: 'PAUSED', resume: '▶ RESUME',
+    restartLevel: '↻ RESTART LEVEL', toTitle: '⌂ TITLE',
+    continues: 'CONTINUES',
     diffEasy: 'EASY', diffNormal: 'NORMAL', diffHard: 'HARD',
     mission: '3 LEVELS · boss at each end · ★5 bronze ★12 silver ★20 gold',
     warnSub: 'A BOSS IS APPROACHING', kills: 'KILLS',
@@ -22,15 +28,9 @@ const STRINGS = {
     start: '▶ TAKE OFF', again: '↻ FLY AGAIN', best: 'BEST',
     alt: 'ALT', spd: 'SPD', hdg: 'HDG', dist: 'DIST',
     fuel: 'FUEL', hull: 'HULL', score: 'SCORE', combo: 'COMBO',
-    win: '🏠 HOME!', crash: '💥 DOWN!',
+    win: '🏠 HOME!',
     reasons: {
       lighthouse: 'You lit the way home before sunset.',
-      fuel: 'Out of fuel — grab more star rings!',
-      island: 'Clipped a floating isle.',
-      bird: 'A gull took the wing off.',
-      foe: 'A sky monster got you.', boss: 'The boss rammed you.',
-      shot: 'Shot down by the boss.',
-      cloudsea: 'Ditched in the cloud sea.',
     },
     bestCombo: 'best combo', medal: 'MEDAL', noMedal: 'No medal — chase the rings!',
     tiers: { bronze: '🥉 BRONZE', silver: '🥈 SILVER', gold: '🥇 GOLD' },
@@ -42,6 +42,11 @@ const STRINGS = {
     how2: '空格 / J / FIRE 鈕 — 射擊怪物！',
     how3: '← → 油門 · 星環補油 · P 膠囊強化火力',
     how4: 'X / BOMB 鈕 = 全屏炸彈 · 擦彈 = 連鎖分！',
+    how5: '被擊落在本關檢查點重生，不會回第一關！',
+    how6: 'P / Esc / ⏸ 鈕 = 暫停選單',
+    paused: '已暫停', resume: '▶ 繼續',
+    restartLevel: '↻ 重玩本關', toTitle: '⌂ 回標題',
+    continues: '續關',
     diffEasy: '簡單', diffNormal: '普通', diffHard: '困難',
     mission: '共 3 關 · 每關尾 BOSS · ★5 銅 ★12 銀 ★20 金',
     warnSub: 'BOSS 接近中', kills: '擊墜',
@@ -51,15 +56,9 @@ const STRINGS = {
     start: '▶ 起飛', again: '↻ 再飛一次', best: '最佳',
     alt: '高度', spd: '速度', hdg: '航向', dist: '距離',
     fuel: '燃油', hull: '機身', score: '分數', combo: '連擊',
-    win: '🏠 到家了！', crash: '💥 墜機！',
+    win: '🏠 到家了！',
     reasons: {
       lighthouse: '趕在夕陽前點亮了回家的路。',
-      fuel: '沒油了 — 多穿星環補油！',
-      island: '撞上浮島了。',
-      bird: '被海鷗撞壞機翼。',
-      foe: '被天空怪物撞上了。', boss: '被 BOSS 撞上了。',
-      shot: '被 BOSS 的彈幕擊落。',
-      cloudsea: '迫降雲海。',
     },
     bestCombo: '最高連擊', medal: '獎牌', noMedal: '還沒獎牌 — 追星環吧！',
     tiers: { bronze: '🥉 銅牌', silver: '🥈 銀牌', gold: '🥇 金牌' },
@@ -107,9 +106,23 @@ function saveBest() {
 
 function begin() {
   ensureAudio();
+  setPauseMute(false);
   game.seed = (Date.now() % 100000) + 1;
   startRun(game);
   sfx('start');
+}
+
+function setPaused(on) {
+  if (game.mode !== 'play') return;
+  game.paused = Boolean(on);
+  setPauseMute(game.paused); // silence engine + effects while paused
+  input.climb = false;
+  input.fire = false;
+  input.bomb = false;
+  fireHeld = false;
+  pointerHeld = false;
+  keys.clear();
+  if (!game.paused) sfx('click');
 }
 
 function inButton(b, x, y) {
@@ -140,7 +153,14 @@ canvas.addEventListener('pointerdown', (event) => {
     }
   }
   if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { begin(); return; }
-  if ((game.mode === 'win' || game.mode === 'crash') && inButton(BUTTONS.again, x, y)) { begin(); return; }
+  if (game.mode === 'win' && inButton(BUTTONS.again, x, y)) { begin(); return; }
+  if (game.paused) {
+    if (inButton(BUTTONS.resume, x, y)) setPaused(false);
+    else if (inButton(BUTTONS.restart, x, y)) { setPauseMute(false); restartLevel(game); sfx('start'); }
+    else if (inButton(BUTTONS.toTitle, x, y)) { setPauseMute(false); toTitle(game); sfx('click'); }
+    return;
+  }
+  if (game.mode === 'play' && inButton(BUTTONS.pause, x, y)) { setPaused(true); return; }
   if (game.mode === 'play' && inButton(BUTTONS.fire, x, y)) { fireHeld = true; return; }
   if (game.mode === 'play' && inButton(BUTTONS.bomb, x, y)) { input.bomb = true; return; }
   input.climb = true;
@@ -153,6 +173,15 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   }
   ensureAudio();
+  if ((event.code === 'KeyP' || event.code === 'Escape') && !event.repeat) {
+    if (game.mode === 'play') { setPaused(!game.paused); return; }
+  }
+  if (game.paused) {
+    if (event.code === 'Enter' || event.code === 'Space') setPaused(false);
+    else if (event.code === 'KeyR') { setPauseMute(false); restartLevel(game); sfx('start'); }
+    else if (event.code === 'KeyT') { setPauseMute(false); toTitle(game); sfx('click'); }
+    return;
+  }
   keys.add(event.code);
   if (event.code === 'KeyM') toggleMute();
   if ((event.code === 'KeyX' || event.code === 'KeyK') && !event.repeat) input.bomb = true;
@@ -178,7 +207,7 @@ function pollKeys() {
 let pointerHeld = false;
 canvas.addEventListener('pointerdown', (event) => {
   const { x, y } = canvasPos(event);
-  if (!(game.mode === 'play' && (inButton(BUTTONS.fire, x, y) || inButton(BUTTONS.bomb, x, y)))) pointerHeld = true;
+  if (!game.paused && !(game.mode === 'play' && (inButton(BUTTONS.fire, x, y) || inButton(BUTTONS.bomb, x, y) || inButton(BUTTONS.pause, x, y)))) pointerHeld = true;
 });
 window.addEventListener('pointerup', () => { pointerHeld = false; });
 
@@ -232,6 +261,26 @@ function stageShot() {
     game.combo = Math.max(game.combo, 3);
     game.ringsGot = Math.max(game.ringsGot, 4);
     game.distance = Math.max(game.distance, 640);
+  } else if (shot === 'respawn') {
+    // Level-2 checkpoint respawn: hull/fuel refilled, banner up,
+    // continues counted, still on level 2 (never back to level 1).
+    startRun(game);
+    game.level = 2; game.bossesDown = 1; game.checkpointM = 780;
+    game.distance = 780; game.continues = 1; game.score = 900;
+    game.hull = 3; game.fuel = 100; game.invuln = 2; game.respawnT = 2;
+    game.respawnWhy = 'shot'; game.banner = 'RESPAWN — LEVEL 2';
+    game.bannerT = 2; game.ringsGot = 8; game.kills = 19;
+    game.plane.y = 250; game.plane.vy = 0;
+  } else if (shot === 'pause') {
+    // Mid-level-2 pause overlay over a live scene.
+    startRun(game);
+    for (let i = 0; i < 180; i++) {
+      step(game, { climb: i % 40 < 18, throttle: 0, fire: i > 60 }, 1 / 60);
+      if (game.mode !== 'play') break;
+    }
+    game.level = 2; game.bossesDown = 1; game.score = 1730;
+    game.kills = 21; game.ringsGot = 9; game.continues = 1;
+    game.paused = true;
   } else if (shot === 'clear') {
     startRun(game);
     game.level = 1; game.bossesDown = 1; game.clearLevel = 1; game.clearT = 2.4;
@@ -258,6 +307,12 @@ function frame(now) {
   const dt = Math.min(0.033, (now - last) / 1000);
   last = now;
   if (!shot) {
+    if (game.paused) {
+      setEngine(false, 0);
+      render(ctx, game, STRINGS[lang], best);
+      requestAnimationFrame(frame);
+      return;
+    }
     pollKeys();
     const before = game.mode;
     step(game, input, dt);
@@ -274,7 +329,7 @@ function frame(now) {
       else if (ev === 'bomb') sfx('bomb');
       else if (ev === 'graze') sfx('graze');
       else if (ev.startsWith('hurt')) sfx('hurt');
-      else if (ev === 'crash') sfx('crash');
+      else if (ev.startsWith('respawn')) sfx('power');
       else if (ev === 'win') sfx('win');
     }
     if (before === 'play' && game.mode !== 'play') saveBest();
@@ -295,4 +350,5 @@ window.__skyShark = () => ({
   level: game.level, kills: game.kills, shotLv: game.shotLv,
   bossHp: game.boss ? game.boss.hp : null, clearT: game.clearT,
   bombs: game.bombs, chain: game.chain, grazes: game.grazes, diff: game.diff,
+  continues: game.continues, respawnT: game.respawnT, paused: game.paused,
 });
