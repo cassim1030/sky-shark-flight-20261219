@@ -1,8 +1,8 @@
 # SKY SHARK — Cloud-Isle Flight
 
 [![make.fun](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/c/best-flight-game-20261219-1200)
-[![rank](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight-20261219/rank.svg)](https://make.fun/c/best-flight-game-20261219-1200)
-[![reward](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight-20261219/reward.svg)](https://make.fun/c/best-flight-game-20261219-1200)
+[![rank](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight/rank.svg)](https://make.fun/c/best-flight-game-20261219-1200)
+[![reward](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight/reward.svg)](https://make.fun/c/best-flight-game-20261219-1200)
 
 **Fly, shoot, boss-fight your way home.** A chibi shark pilot in a
 coral propeller plane crosses pixel-art sky-castle isles, blasting
@@ -19,6 +19,8 @@ each ending in a boss fight, threading golden star rings for fuel.
 | 下降 Fall | 放開按鍵（release） |
 | 油門 Throttle | **← / →**（快一點到，但耗油更多） |
 | 射擊 Fire | 按住 **SPACE** / **J** |
+| 炸彈 Bomb | **X** / **K**（全屏清彈＋重創，數量有限） |
+| 難度 Difficulty | 標題畫面點選或 **1 / 2 / 3**（簡單／普通／困難） |
 | 語言 Language | **L** 或右下角「中文 / EN」鈕 |
 | 靜音 Mute | **M** |
 
@@ -26,6 +28,7 @@ each ending in a boss fight, threading golden star rings for fuel.
 
 - **按住畫面**上升、**放開**下降（hold screen to climb, release to fall）
 - 按住右下角紅色 **FIRE** 鈕射擊（hold the red FIRE button to shoot）
+- 點 **BOMB** 鈕放全屏炸彈；標題畫面點選難度（tap BOMB; tap difficulty on title）
 - 右下角「中文 / EN」鈕切換語言（corner button toggles language）
 
 ### 目標與規則 Goal & rules
@@ -40,6 +43,9 @@ each ending in a boss fight, threading golden star rings for fuel.
 - **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格；**燃油 Fuel**
   耗盡或掉入雲海也結束。HUD 顯示 ALT / SPD / HDG / DIST、
   燃油、機身、分數與連擊。
+- **擦彈與連鎖 Graze & chain**：貼近敵彈擦過得分並延長連鎖；
+  連續擊墜累積 CHAIN 倍率（最高 ×5），受擊歸零、放炸彈減半。
+  擊破 BOSS 補 1 顆炸彈（上限 3）。
 - 獎牌 Medals：★5 銅、★12 銀、★20 金；剩餘燃油與機身加分。
   最高分存本機，沙盒環境存取失敗也不影響遊玩。
 

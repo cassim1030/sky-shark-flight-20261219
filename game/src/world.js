@@ -5,6 +5,9 @@
 // patterns studied from Gradius/R-Type/Darius/Cuphead plane stages).
 // Power-up capsules upgrade the shot (Gradius), foes arrive in wave
 // formations (Darius), the plane hitbox is small and fair (Touhou).
+// Steam shmup borrowings: smart bomb + graze/chain scoring
+// (Danmaku Unlimited), difficulty select (Sine Mora EX / Sky Force),
+// hitstop juice (Jets'n'Guns 2), between-level rewards (Sky Force).
 
 export const VIEW = { w: 960, h: 540 };
 export const GOAL_M = 2500;
@@ -36,10 +39,15 @@ export function makeRng(seed) {
   };
 }
 
-export function createGame(seed = 1) {
+export const DIFFS = {
+  easy:   { hp: 0.7,  bossHp: 0.75, shotV: 165, spread: -1, score: 0.8 },
+  normal: { hp: 1,    bossHp: 1,    shotV: 192, spread: 0,  score: 1 },
+  hard:   { hp: 1.4,  bossHp: 1.35, shotV: 222, spread: 2,  score: 1.5 },
+};
+export function createGame(seed = 1, diff = 'normal') {
   return {
     mode: 'title', // title | play | win | crash
-    t: 0, seed, rng: makeRng(seed),
+    t: 0, seed, rng: makeRng(seed), diff: DIFFS[diff] ? diff : 'normal',
     plane: { x: 215, y: 250, vy: 0, pitch: 0 },
     speed: 210, distance: 0, fuel: 100, hull: 3, invuln: 0,
     score: 0, combo: 0, bestCombo: 0, ringsGot: 0, ringsMissed: 0,
@@ -50,6 +58,7 @@ export function createGame(seed = 1) {
     level: 1, bossesDown: 0, boss: null, warnT: 0,
     fireIn: 0, muzzle: 0, shotLv: 1, kills: 0,
     banner: '', bannerT: 0, clearT: 0, clearLevel: 0,
+    bombs: 2, chain: 0, chainT: 0, bestChain: 0, grazes: 0, hitstop: 0, bombFlash: 0,
   };
 }
 
@@ -82,7 +91,8 @@ function spawnBird(g) {
 
 function addFoe(g, kind, x, y) {
   const f = FOES[kind];
-  g.foes.push({ kind, x, y, baseY: y, hp: f.hp, maxHp: f.hp, r: f.r, w: f.w,
+  const hp = Math.max(1, Math.ceil(f.hp * DIFFS[g.diff].hp));
+  g.foes.push({ kind, x, y, baseY: y, hp, maxHp: hp, r: f.r, w: f.w,
     vx: f.vx, t: g.rng() * 6, flash: 0, dead: false });
 }
 
@@ -110,8 +120,8 @@ function burst(g, x, y, color, n = 14, power = 130) {
 }
 
 export function startRun(g) {
-  const seed = g.seed;
-  Object.assign(g, createGame(seed));
+  const seed = g.seed, diff = g.diff;
+  Object.assign(g, createGame(seed, diff));
   g.mode = 'play';
   g.islands.push({ x: 620, w: 230, h: 210, kind: 'windmill', top: false, y: VIEW.h - 184, seed: 7, spin: 0.6 });
   g.islands.push({ x: 1440, w: 190, h: 190, kind: 'lighthouse', top: false, y: VIEW.h - 164, seed: 11, spin: 0 });
@@ -129,6 +139,7 @@ function hurt(g, why) {
   g.shake = 9;
   g.flash = 0.35;
   g.combo = 0;
+  g.chain = 0; g.chainT = 0; // taking a hit breaks the chain
   if (g.shotLv > 1) g.shotLv -= 1; // hit = lose one power level
   burst(g, g.plane.x, g.plane.y, '#FF7F50', 18, 170);
   g.events.push('hurt:' + why);
@@ -148,10 +159,14 @@ function endRun(g, mode, reason) {
   g.events.push(mode);
 }
 
+export function chainMult(g) { return 1 + Math.min(4, Math.floor(g.chain / 8)); }
 function killFoe(g, foe) {
   foe.dead = true;
   g.kills += 1;
-  g.score += FOES[foe.kind].score;
+  g.chain += 1; g.chainT = 3;
+  g.bestChain = Math.max(g.bestChain, g.chain);
+  g.score += Math.round(FOES[foe.kind].score * chainMult(g) * DIFFS[g.diff].score);
+  g.hitstop = Math.max(g.hitstop, 0.028); // hitstop juice
   g.booms.push({ x: foe.x, y: foe.y, t: 0, scale: foe.w / 110 });
   burst(g, foe.x, foe.y, '#FFD166', 16, 180);
   g.shake = Math.max(g.shake, 3);
@@ -163,7 +178,9 @@ function killFoe(g, foe) {
 
 function bossDown(g) {
   const b = g.boss;
-  g.score += b.score;
+  g.score += Math.round(b.score * DIFFS[g.diff].score);
+  g.bombs = Math.min(3, g.bombs + 1); // between-level reward
+  g.hitstop = Math.max(g.hitstop, 0.12);
   g.fuel = Math.min(100, g.fuel + 40);
   g.hull = Math.min(3, g.hull + 1); // checkpoint heal
   g.kills += 1;
@@ -193,11 +210,12 @@ function stepBoss(g, dt) {
   b.atkIn -= dt;
   if (b.atkIn <= 0) {
     b.atkIn = phase2 ? 1.9 : 2.6;
-    const n = phase2 ? 5 : 3; // spread shots at the plane
+    const n = Math.max(2, (phase2 ? 5 : 3) + DIFFS[g.diff].spread);
     const base = Math.atan2(g.plane.y - b.y, g.plane.x - b.x);
     for (let i = 0; i < n; i++) {
       const a = base + (i - (n - 1) / 2) * 0.21;
-      g.shots.push({ x: b.x - 70, y: b.y, vx: Math.cos(a) * 192, vy: Math.sin(a) * 192 });
+      const v = DIFFS[g.diff].shotV;
+      g.shots.push({ x: b.x - 70, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, grazed: false });
     }
     g.events.push('bossshot');
     if (b.kind === 'boss-whale' && g.foes.length < 3) { // summon minions
@@ -223,6 +241,32 @@ export function step(g, input, dt) {
   g.muzzle = Math.max(0, g.muzzle - dt);
   g.bannerT = Math.max(0, g.bannerT - dt);
   if (g.mode !== 'play') return g;
+  g.bombFlash = Math.max(0, g.bombFlash - dt);
+  if (g.hitstop > 0) { g.hitstop -= dt; dt *= 0.12; } // freeze-frame juice
+  if (g.chainT > 0) { g.chainT -= dt; if (g.chainT <= 0) g.chain = 0; }
+  // Smart bomb (Danmaku Unlimited): clears bullets, heavy damage,
+  // limited stock, halves the chain so it is a real decision.
+  if (input.bomb && g.bombs > 0 && g.clearT <= 0) {
+    g.bombs -= 1;
+    g.chain = Math.floor(g.chain / 2);
+    g.bombFlash = 0.45; g.shake = 13; g.hitstop = Math.max(g.hitstop, 0.08);
+    g.score += g.shots.length * 10;
+    for (const s of g.shots) burst(g, s.x, s.y, '#FFD166', 4, 90);
+    g.shots.length = 0;
+    for (const foe of [...g.foes]) {
+      foe.hp -= 3; foe.flash = 0.15;
+      if (foe.hp <= 0 && !foe.dead) killFoe(g, foe);
+    }
+    g.foes = g.foes.filter((f) => !f.dead);
+    if (g.boss) {
+      g.boss.hp -= 6; g.boss.flash = 0.15;
+      burst(g, g.boss.x, g.boss.y, '#FFD166', 30, 240);
+      if (g.boss.hp <= 0) bossDown(g);
+    }
+    g.banner = 'BOMB!'; g.bannerT = 1;
+    g.events.push('bomb');
+    if (g.mode !== 'play') return g;
+  }
 
   // MISSION COMPLETE pause: world holds, banner shows, then advance.
   if (g.clearT > 0) {
@@ -256,7 +300,8 @@ export function step(g, input, dt) {
     if (g.warnT === 0) { g.warnT = 2.2; g.events.push('warning'); }
     g.warnT -= dt;
     if (g.warnT <= 0) {
-      g.boss = { ...next, maxHp: next.hp, x: VIEW.w + 160, y: 265, t: 0,
+      const bhp = Math.round(next.hp * DIFFS[g.diff].bossHp);
+      g.boss = { ...next, hp: bhp, maxHp: bhp, x: VIEW.w + 160, y: 265, t: 0,
         atkIn: 1.6, flash: 0, r: 92 };
       g.warnT = 0;
       g.events.push('boss');
@@ -402,10 +447,19 @@ export function step(g, input, dt) {
   // Enemy shots vs plane (fair small hitbox).
   for (const s of g.shots) {
     s.x += s.vx * dt; s.y += s.vy * dt;
-    if (Math.hypot(plane.x - s.x, plane.y - s.y) < 20) {
+    const sd = Math.hypot(plane.x - s.x, plane.y - s.y);
+    if (sd < 20) {
       s.x = -999;
       hurt(g, 'shot');
       if (g.mode !== 'play') return g;
+    } else if (!s.grazed && sd < 48) {
+      // Graze (Danmaku Unlimited): skim bullets for score + chain time.
+      s.grazed = true;
+      g.grazes += 1;
+      g.chainT = Math.max(g.chainT, 1.6);
+      g.score += 5 * chainMult(g);
+      burst(g, plane.x + 26, plane.y - 18, '#FFD166', 5, 80);
+      g.events.push('graze');
     }
   }
   g.shots = g.shots.filter((s) => s.x > -60 && s.y > -60 && s.y < VIEW.h + 60);

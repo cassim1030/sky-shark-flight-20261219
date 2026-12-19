@@ -41,10 +41,13 @@ function autopilot(g) {
     }
   }
   targetY = Math.max(125, Math.min(395, targetY));
+  // Smart-bomb panic button: many shots close, or boss phase 2 + hurt.
+  const danger = g.shots.filter((s) => Math.hypot(s.x - plane.x, s.y - plane.y) < 150).length;
   return {
     climb: plane.y + plane.vy * 0.22 > targetY + 4,
     throttle: g.fuel > 55 ? 1 : (g.speed > 215 ? -1 : 0),
     fire: true,
+    bomb: g.bombs > 0 && (danger >= 3 || (g.boss && g.hull <= 1 && danger >= 1)),
   };
 }
 

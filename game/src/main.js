@@ -12,6 +12,8 @@ const STRINGS = {
     how1: 'HOLD  Mouse / Touch / W  to climb',
     how2: 'SPACE / J / FIRE button — SHOOT the monsters!',
     how3: '← → throttle · rings = fuel · P capsule = stronger shot',
+    how4: 'X / BOMB = smart bomb · graze bullets = chain score!',
+    diffEasy: 'EASY', diffNormal: 'NORMAL', diffHard: 'HARD',
     mission: '3 LEVELS · boss at each end · ★5 bronze ★12 silver ★20 gold',
     warnSub: 'A BOSS IS APPROACHING', kills: 'KILLS',
     levelClear: (n) => 'LEVEL ' + n + ' CLEAR!',
@@ -39,6 +41,8 @@ const STRINGS = {
     how1: '按住 滑鼠 / 觸控 / W 上升',
     how2: '空格 / J / FIRE 鈕 — 射擊怪物！',
     how3: '← → 油門 · 星環補油 · P 膠囊強化火力',
+    how4: 'X / BOMB 鈕 = 全屏炸彈 · 擦彈 = 連鎖分！',
+    diffEasy: '簡單', diffNormal: '普通', diffHard: '困難',
     mission: '共 3 關 · 每關尾 BOSS · ★5 銅 ★12 銀 ★20 金',
     warnSub: 'BOSS 接近中', kills: '擊墜',
     levelClear: (n) => '第 ' + n + ' 關 CLEAR！',
@@ -90,8 +94,8 @@ let lang = params.get('lang') || store.get('sky-shark-lang') ||
 if (!STRINGS[lang]) lang = 'en';
 
 let best = Number(store.get('sky-shark-best')) || 0;
-const game = createGame(seed);
-const input = { climb: false, throttle: 0, fire: false };
+const game = createGame(seed, store.get('sky-shark-diff') || 'normal');
+const input = { climb: false, throttle: 0, fire: false, bomb: false };
 const keys = new Set();
 
 function saveBest() {
@@ -130,9 +134,15 @@ canvas.addEventListener('pointerdown', (event) => {
     sfx('click');
     return;
   }
+  if (game.mode === 'title') {
+    for (const [key, btn] of [['easy', BUTTONS.diffEasy], ['normal', BUTTONS.diffNormal], ['hard', BUTTONS.diffHard]]) {
+      if (inButton(btn, x, y)) { game.diff = key; store.set('sky-shark-diff', key); sfx('click'); return; }
+    }
+  }
   if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { begin(); return; }
   if ((game.mode === 'win' || game.mode === 'crash') && inButton(BUTTONS.again, x, y)) { begin(); return; }
   if (game.mode === 'play' && inButton(BUTTONS.fire, x, y)) { fireHeld = true; return; }
+  if (game.mode === 'play' && inButton(BUTTONS.bomb, x, y)) { input.bomb = true; return; }
   input.climb = true;
 });
 window.addEventListener('pointerup', () => { input.climb = false; fireHeld = false; });
@@ -145,6 +155,11 @@ window.addEventListener('keydown', (event) => {
   ensureAudio();
   keys.add(event.code);
   if (event.code === 'KeyM') toggleMute();
+  if ((event.code === 'KeyX' || event.code === 'KeyK') && !event.repeat) input.bomb = true;
+  if (game.mode === 'title' && ['Digit1', 'Digit2', 'Digit3'].includes(event.code)) {
+    game.diff = ['easy', 'normal', 'hard'][Number(event.code.slice(-1)) - 1];
+    store.set('sky-shark-diff', game.diff);
+  }
   if (event.code === 'KeyL') {
     lang = lang === 'en' ? 'zh' : 'en';
     store.set('sky-shark-lang', lang);
@@ -163,7 +178,7 @@ function pollKeys() {
 let pointerHeld = false;
 canvas.addEventListener('pointerdown', (event) => {
   const { x, y } = canvasPos(event);
-  if (!(game.mode === 'play' && inButton(BUTTONS.fire, x, y))) pointerHeld = true;
+  if (!(game.mode === 'play' && (inButton(BUTTONS.fire, x, y) || inButton(BUTTONS.bomb, x, y)))) pointerHeld = true;
 });
 window.addEventListener('pointerup', () => { pointerHeld = false; });
 
@@ -200,6 +215,8 @@ function stageShot() {
     }));
     game.birds = [{ x: 560, y: 120, vx: 60, flap: 2, hit: false }];
     game.level = 2; game.shotLv = 3; game.muzzle = 0.05;
+    game.bombs = 2; game.chain = 17; game.chainT = 2.2; game.grazes = 9;
+    game.bombFlash = 0.3;
     game.foes = [
       { kind: 'imp', x: 500, y: 150, baseY: 150, hp: 1, maxHp: 1, r: 34, w: 84, vx: 95, t: 1, flash: 0, dead: false },
       { kind: 'mine', x: 600, y: 420, baseY: 330, hp: 2, maxHp: 2, r: 36, w: 88, vx: 55, t: 2, flash: 0, dead: false },
@@ -244,6 +261,7 @@ function frame(now) {
     pollKeys();
     const before = game.mode;
     step(game, input, dt);
+    input.bomb = false; // edge-triggered
     for (const ev of game.events) {
       if (ev === 'ring') sfx('ring', game.combo);
       else if (ev === 'shot') sfx('shot');
@@ -253,6 +271,8 @@ function frame(now) {
       else if (ev === 'bossdown') sfx('bossdown');
       else if (ev === 'warning') sfx('warning');
       else if (ev === 'power') sfx('power');
+      else if (ev === 'bomb') sfx('bomb');
+      else if (ev === 'graze') sfx('graze');
       else if (ev.startsWith('hurt')) sfx('hurt');
       else if (ev === 'crash') sfx('crash');
       else if (ev === 'win') sfx('win');
@@ -274,4 +294,5 @@ window.__skyShark = () => ({
   distance: Math.floor(game.distance), combo: game.combo, best,
   level: game.level, kills: game.kills, shotLv: game.shotLv,
   bossHp: game.boss ? game.boss.hp : null, clearT: game.clearT,
+  bombs: game.bombs, chain: game.chain, grazes: game.grazes, diff: game.diff,
 });

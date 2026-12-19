@@ -62,6 +62,8 @@ export function sfx(name, combo = 1) {
   else if (name === 'boom') { tone(160, 0.32, 'sawtooth', 0.09, -110); tone(80, 0.4, 'triangle', 0.1, -40); }
   else if (name === 'bossdown') [392, 523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.34, 'square', 0.06), i * 140));
   else if (name === 'warning') [0, 1, 2].forEach((i) => setTimeout(() => tone(587, 0.22, 'sawtooth', 0.06), i * 300));
+  else if (name === 'bomb') { tone(90, 0.6, 'sawtooth', 0.13, -50); tone(1200, 0.25, 'square', 0.05, -900); }
+  else if (name === 'graze') tone(1560, 0.06, 'square', 0.03, 300);
   else if (name === 'power') [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, 0.14, 'square', 0.05), i * 80));
 }
 

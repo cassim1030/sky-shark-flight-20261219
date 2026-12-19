@@ -396,6 +396,14 @@ function hud(ctx, g, L) {
   sprite(ctx, 'plane', 22 + (VIEW.w - 44) * Math.min(1, g.distance / GOAL_M), VIEW.h - 19, 30);
   text(ctx, 'LEVEL ' + g.level, 66, 84, 19, PAL.cream, 'center');
   if (g.shotLv > 1) text(ctx, 'SHOT Lv' + g.shotLv, 66, 106, 14, PAL.accent, 'center');
+  // Bombs + chain multiplier (Danmaku Unlimited scoring).
+  text(ctx, '💣×' + g.bombs, 66, 130, 16, g.bombs > 0 ? PAL.accent : PAL.mid, 'center');
+  if (g.chain > 2) {
+    const mult = 1 + Math.min(4, Math.floor(g.chain / 8));
+    text(ctx, 'CHAIN ' + g.chain + '  ×' + mult, 66, 154, 15, PAL.accent, 'center');
+    px(ctx, 26, 162, 80 * Math.max(0, g.chainT / 3), 4, PAL.accent);
+  }
+  if (g.grazes > 0) text(ctx, 'GRAZE ' + g.grazes, 66, 182, 13, PAL.skyLight, 'center');
   if (g.boss) { // boss HP bar with name (Darius/Cuphead)
     const b = g.boss;
     text(ctx, '⚠ ' + b.name + ' ⚠', 480, 112, 21, PAL.scarf, 'center');
@@ -414,6 +422,21 @@ function hud(ctx, g, L) {
   ctx.strokeStyle = PAL.accent; ctx.lineWidth = 4; ctx.stroke();
   ctx.restore();
   text(ctx, 'FIRE', f.x + 44, f.y + 45, 21, '#FFFFFF', 'center');
+  // Touch BOMB button (smaller, left of FIRE).
+  const bb = BUTTONS.bomb;
+  ctx.save(); ctx.globalAlpha = g.bombs > 0 ? 0.8 : 0.35;
+  ctx.fillStyle = PAL.ground;
+  ctx.beginPath(); ctx.arc(bb.x + 32, bb.y + 32, 30, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = PAL.accent; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  text(ctx, 'BOMB', bb.x + 32, bb.y + 33, 14, '#FFFFFF', 'center');
+  if (g.bombFlash > 0) { // smart-bomb shockwave flash
+    ctx.save(); ctx.globalAlpha = g.bombFlash * 0.9; ctx.fillStyle = '#FFF6E5';
+    ctx.fillRect(0, 0, VIEW.w, VIEW.h); ctx.restore();
+    ctx.save(); ctx.strokeStyle = PAL.accent; ctx.lineWidth = 8;
+    ctx.globalAlpha = g.bombFlash;
+    ctx.beginPath(); ctx.arc(g.plane.x, g.plane.y, (0.45 - g.bombFlash) * 1900, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
 }
 
 export const BUTTONS = {
@@ -421,6 +444,10 @@ export const BUTTONS = {
   again: { x: 360, y: 408, w: 240, h: 56 },
   lang: { x: 856, y: 452, w: 88, h: 34 },
   fire: { x: 852, y: 356, w: 88, h: 88 }, // touch FIRE button
+  bomb: { x: 768, y: 380, w: 64, h: 64 }, // touch BOMB button
+  diffEasy: { x: 306, y: 354, w: 104, h: 30 },
+  diffNormal: { x: 428, y: 354, w: 104, h: 30 },
+  diffHard: { x: 550, y: 354, w: 104, h: 30 },
 };
 
 function button(ctx, b, label, t) {
@@ -436,14 +463,22 @@ function titleScreen(ctx, g, L, best) {
   // Full concept art as the title backdrop — first screen sells it.
   const bg = IMG['title-bg'];
   if (ready(bg)) ctx.drawImage(bg, 0, 0, VIEW.w, VIEW.h);
-  panel(ctx, 206, 36, 548, 344, 0.84);
+  panel(ctx, 206, 30, 548, 362, 0.84);
   text(ctx, 'SKY SHARK', 480, 96, 58, PAL.accent, 'center');
   text(ctx, L.subtitle, 480, 138, 19, PAL.cream, 'center');
   drawPlane(ctx, 480, 208, -0.06, g.t, false, 1.12);
   text(ctx, L.how1, 480, 284, 17, PAL.skyLight, 'center');
   text(ctx, L.how2, 480, 308, 16, PAL.accent, 'center');
-  text(ctx, L.how3, 480, 332, 15, PAL.skyLight, 'center');
-  text(ctx, L.mission, 480, 358, 14, PAL.accent, 'center');
+  text(ctx, L.how3, 480, 326, 15, PAL.skyLight, 'center');
+  text(ctx, L.how4, 480, 346, 14, PAL.accent, 'center');
+  // Difficulty select (Sine Mora EX / Sky Force): tap or keys 1/2/3.
+  for (const [key, btn, label] of [['easy', BUTTONS.diffEasy, L.diffEasy],
+      ['normal', BUTTONS.diffNormal, L.diffNormal], ['hard', BUTTONS.diffHard, L.diffHard]]) {
+    const on = g.diff === key;
+    px(ctx, btn.x, btn.y, btn.w, btn.h, on ? PAL.hero : 'rgba(27,58,75,0.75)');
+    px(ctx, btn.x, btn.y, btn.w, 4, on ? PAL.accent : PAL.mid);
+    text(ctx, label, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1, 15, '#FFFFFF', 'center');
+  }
   button(ctx, BUTTONS.start, L.start, g.t);
   if (best > 0) text(ctx, `${L.best} ${best}`, 480, 492, 17, PAL.cream, 'center');
 }
