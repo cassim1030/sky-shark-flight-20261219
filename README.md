@@ -1,8 +1,8 @@
 # SKY SHARK — Cloud-Isle Flight
 
 [![make.fun](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/c/best-flight-game-20261219-1200)
-[![rank](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight/rank.svg)](https://make.fun/c/best-flight-game-20261219-1200)
-[![reward](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight/reward.svg)](https://make.fun/c/best-flight-game-20261219-1200)
+[![rank](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight-20261219/rank.svg)](https://make.fun/c/best-flight-game-20261219-1200)
+[![reward](https://make.fun/badge/best-flight-game-20261219-1200/cassim1030/sky-shark-flight-20261219/reward.svg)](https://make.fun/c/best-flight-game-20261219-1200)
 
 **Fly, shoot, boss-fight your way home.** A chibi shark pilot in a
 coral propeller plane crosses pixel-art sky-castle isles, blasting
