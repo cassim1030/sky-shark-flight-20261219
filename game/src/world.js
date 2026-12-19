@@ -81,7 +81,7 @@ export function createGame(seed = 1) {
     rings: [],
     birds: [],
     particles: [],
-    spawnIn: 1.2,
+    spawnIn: 3.4,
     ringIn: 0.8,
     birdIn: 4,
     shake: 0,
@@ -161,7 +161,7 @@ export function startRun(game) {
   game.mode = 'play';
   game.islands.push(
     { x: 620, w: 230, h: 210, kind: 'windmill', top: false, y: VIEW.h - 184, seed: 7, spin: 0.6 },
-    { x: 1080, w: 190, h: 190, kind: 'lighthouse', top: false, y: VIEW.h - 164, seed: 11, spin: 0 },
+    { x: 1440, w: 190, h: 190, kind: 'lighthouse', top: false, y: VIEW.h - 164, seed: 11, spin: 0 },
   );
   for (let i = 0; i < 3; i += 1) {
     game.rings.push({
@@ -257,7 +257,7 @@ function runSpawnTimers(game, dt) {
   game.spawnIn -= dt;
   if (game.spawnIn <= 0) {
     addIsland(game);
-    game.spawnIn = 2.7 + game.rng() * 1.8;
+    game.spawnIn = 4.8 + game.rng() * 2.6;
   }
   game.ringIn -= dt;
   if (game.ringIn <= 0) {

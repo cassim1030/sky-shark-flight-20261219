@@ -231,9 +231,9 @@ function stagePlayShot() {
   game.plane.y = 238;
   game.plane.vy = -40;
   game.islands = [
-    { x: 648, w: 238, h: 218, kind: 'castle', top: false, y: 348, seed: 7, spin: 0.7 },
-    { x: -84, w: 176, h: 196, kind: 'lighthouse', top: false, y: 370, seed: 11, spin: 0 },
-    { x: 318, w: 190, h: 150, kind: 'torii', top: false, y: 416, seed: 23, spin: 0 },
+    { x: 612, w: 238, h: 218, kind: 'castle', top: false, y: 348, seed: 7, spin: 0.7 },
+    { x: -96, w: 176, h: 196, kind: 'lighthouse', top: false, y: 370, seed: 11, spin: 0 },
+    { x: 1080, w: 190, h: 150, kind: 'torii', top: false, y: 416, seed: 23, spin: 0 },
   ];
   game.rings = [0, 1, 2].map((i) => ({
     x: 430 + i * 150,
