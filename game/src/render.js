@@ -78,9 +78,12 @@ export const BUTTONS = {
   toTitle: { x: 360, y: 370, w: 240, h: 52 },
   // GAME OVER menu: Continue first (the forgiving choice), then
   // Restart Level, then Title. Continue greys out at 0 left.
-  overContinue: { x: 340, y: 292, w: 280, h: 52 },
-  overRestart: { x: 340, y: 356, w: 280, h: 52 },
-  overTitle: { x: 340, y: 420, w: 280, h: 52 },
+  // 300 wide (v3): caption and drop shadow keep clear side
+  // padding inside the 464-wide plate, even scaled to a narrow
+  // portrait phone — no side clipping on Continue.
+  overContinue: { x: 330, y: 292, w: 300, h: 52 },
+  overRestart: { x: 330, y: 356, w: 300, h: 52 },
+  overTitle: { x: 330, y: 420, w: 300, h: 52 },
 };
 
 /* ------------------------------------------------------------------ */
@@ -949,7 +952,11 @@ function paintGameOver(ctx, g, L, best) {
   centred(ctx, '★ ' + g.ringsGot + '   ' + L.best + ' ' + Math.max(best, g.score),
     480, 208, 17, PAL.skyLight);
   const left = g.continuesLeft;
-  centred(ctx, left > 0 ? L.continuesLeft(left) : L.noContinues, 480, 244, 17,
+  const note = left > 0 ? L.continuesLeft(left) : L.noContinues;
+  // The English note is 52 chars: at 17px monospace it ran past
+  // both edges of the plate (side clipping). Long notes shrink
+  // to fit the plate; short ones keep the larger size.
+  centred(ctx, note, 480, 244, note.length > 44 ? 14 : 17,
     left > 0 ? PAL.accent : PAL.scarf);
   paintBigButton(ctx, BUTTONS.overContinue,
     left > 0 ? L.continueBtn + ' ×' + left : L.continueBtn + ' ×0',
@@ -958,9 +965,14 @@ function paintGameOver(ctx, g, L, best) {
   paintBigButton(ctx, BUTTONS.overTitle, L.toTitle, 0);
 }
 
-// Boss entrance (retest upgrade): the sky darkens and the boss
-// looms in as a black silhouette sliding from the right edge while
-// the WARNING banner strobes over it — dread first, details later.
+// Boss entrance (retest upgrade, v3 front-loaded): the sky is
+// already dark in the first frames of the warning — reviewers
+// found the old slow ramp (alpha 0.25 at t=0) read as "nothing
+// happened" until the boss was nearly on screen. Darkening now
+// starts at 0.48 and deepens to 0.70, and the silhouette enters
+// sooner and darker. The boss looms in as a black silhouette
+// sliding from the right edge while the WARNING banner strobes
+// over it — dread first, details later.
 // The silhouette is the real boss sprite under brightness(0), so
 // each boss keeps its own unmistakable outline.
 function paintWarning(ctx, g, L) {
@@ -968,7 +980,7 @@ function paintWarning(ctx, g, L) {
   const next = BOSSES[g.bossesDown];
   const progress = Math.min(1, Math.max(0, 1 - g.warnT / 2.2));
   ctx.save();
-  ctx.globalAlpha = 0.25 + progress * 0.35;
+  ctx.globalAlpha = 0.48 + progress * 0.22; // dark from frame one (v3)
   box(ctx, 0, 0, VIEW.w, VIEW.h, PAL.ink);
   ctx.restore();
   if (next) {
@@ -976,10 +988,10 @@ function paintWarning(ctx, g, L) {
     if (loaded(img)) {
       const width = 252;
       const height = heightForWidth(img, width);
-      const x = VIEW.w + 100 - progress * 260;
+      const x = VIEW.w + 36 - progress * 236; // silhouette in frame earlier (v3)
       const y = 265 + Math.sin(g.t * 2.2) * 14;
       ctx.save();
-      ctx.globalAlpha = 0.35 + progress * 0.55;
+      ctx.globalAlpha = 0.62 + progress * 0.33; // readable silhouette at once (v3)
       ctx.filter = 'brightness(0)';
       ctx.drawImage(img, x - width / 2, y - height / 2, width, height);
       ctx.restore();

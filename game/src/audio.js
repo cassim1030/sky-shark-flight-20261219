@@ -11,6 +11,8 @@ let engine = null;
 let muted = false;
 let pauseMuted = false; // pause menu silences everything until resume
 let bgmMode = 'normal'; // 'normal' | 'boss'
+let bgmDucked = false; // GAME OVER: music fades to a whisper
+const BGM_DUCK_LEVEL = 0.12;
 let bgmGain = null;
 let bgmTimer = null;
 let bgmStep = 0;
@@ -32,7 +34,7 @@ export function ensureAudio() {
     osc.start();
     engine = { osc, gain };
     bgmGain = ctx.createGain();
-    bgmGain.gain.value = muted || pauseMuted ? 0 : 1;
+    bgmGain.gain.value = muted || pauseMuted ? 0 : bgmDucked ? BGM_DUCK_LEVEL : 1;
     bgmGain.connect(ctx.destination);
     bgmNextAt = ctx.currentTime + 0.06;
     // Lookahead scheduler: tick often, schedule notes slightly ahead
@@ -117,13 +119,33 @@ export function setBgm(mode) {
   bgmMode = mode === 'boss' ? 'boss' : 'normal';
 }
 export function bgmState() {
-  return { mode: bgmMode, running: Boolean(ctx && bgmTimer), step: bgmStep, muted, pauseMuted };
+  return {
+    mode: bgmMode, running: Boolean(ctx && bgmTimer), step: bgmStep,
+    muted, pauseMuted, ducked: bgmDucked,
+    gain: bgmGain ? Number(bgmGain.gain.value.toFixed(3)) : null,
+  };
 }
 
-function applyBgmGain() {
+// One gain law for every switch: mute/pause silence wins, then the
+// GAME OVER duck, else full volume. tau shapes the fade: death
+// ducks slowly (~0.9 s to settle), recovery comes back quicker.
+function applyBgmGain(tau = 0.05) {
   if (bgmGain && ctx) {
-    bgmGain.gain.setTargetAtTime(muted || pauseMuted ? 0 : 1, ctx.currentTime, 0.05);
+    const target = muted || pauseMuted ? 0 : bgmDucked ? BGM_DUCK_LEVEL : 1;
+    bgmGain.gain.setTargetAtTime(target, ctx.currentTime, tau);
   }
+}
+
+// v3 must-fix: the flight loop used to keep blaring at full volume
+// behind the GAME OVER menu. Death now fades it down to a ducked
+// whisper; Continue / Restart / Title restore it (main.js calls
+// this on every menu exit). The loop itself never stops, so the
+// music resumes mid-bar instead of restarting from bar one.
+export function setBgmDuck(on) {
+  const next = Boolean(on);
+  if (next === bgmDucked) return;
+  bgmDucked = next;
+  applyBgmGain(bgmDucked ? 0.3 : 0.15);
 }
 
 export function setEngine(on, speed) {

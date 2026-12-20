@@ -12,7 +12,7 @@
 
 import { createGame, startRun, step, restartLevel, continueRun, toTitle } from './world.js';
 import { render, BUTTONS } from './render.js';
-import { ensureAudio, setEngine, setPauseMute, setBgm, bgmState, sfx, toggleMute } from './audio.js';
+import { ensureAudio, setEngine, setPauseMute, setBgm, setBgmDuck, bgmState, sfx, toggleMute } from './audio.js';
 
 const STRINGS = {
   en: {
@@ -139,6 +139,7 @@ function saveBest() {
 function begin() {
   ensureAudio();
   setPauseMute(false);
+  setBgmDuck(false); // fresh run: full-volume music again
   prevBest = best;
   game.seed = (Date.now() % 100000) + 1;
   const touchSeen = game.touchSeen;
@@ -170,18 +171,20 @@ const overReady = () => game.mode === 'over' && game.resultsT > 0.6;
 function doContinue() {
   if (!overReady() || game.continuesLeft <= 0) return;
   setPauseMute(false);
-  if (continueRun(game)) sfx('power');
+  if (continueRun(game)) { setBgmDuck(false); sfx('power'); }
 }
 function doRestartFromOver() {
   if (!overReady()) return;
   setPauseMute(false);
   restartLevel(game, true); // fresh continues for the replay
+  setBgmDuck(false); // leaving GAME OVER restores the music
   sfx('start');
 }
 function doTitleFromOver() {
   if (!overReady()) return;
   setPauseMute(false);
   toTitle(game);
+  setBgmDuck(false); // title screen gets full-volume music too
   sfx('click');
 }
 
@@ -244,8 +247,8 @@ canvas.addEventListener('pointerdown', (event) => {
   if (game.paused) {
     ui();
     if (inButton(BUTTONS.resume, x, y)) setPaused(false);
-    else if (inButton(BUTTONS.restart, x, y)) { setPauseMute(false); restartLevel(game); sfx('start'); }
-    else if (inButton(BUTTONS.toTitle, x, y)) { setPauseMute(false); toTitle(game); sfx('click'); }
+    else if (inButton(BUTTONS.restart, x, y)) { setPauseMute(false); setBgmDuck(false); restartLevel(game); sfx('start'); }
+    else if (inButton(BUTTONS.toTitle, x, y)) { setPauseMute(false); setBgmDuck(false); toTitle(game); sfx('click'); }
     return;
   }
   if (game.mode === 'play' && inButton(BUTTONS.pause, x, y)) { ui(); setPaused(true); return; }
@@ -274,8 +277,8 @@ window.addEventListener('keydown', (event) => {
   }
   if (game.paused) {
     if (event.code === 'Enter' || event.code === 'Space') setPaused(false);
-    else if (event.code === 'KeyR') { setPauseMute(false); restartLevel(game); sfx('start'); }
-    else if (event.code === 'KeyT') { setPauseMute(false); toTitle(game); sfx('click'); }
+    else if (event.code === 'KeyR') { setPauseMute(false); setBgmDuck(false); restartLevel(game); sfx('start'); }
+    else if (event.code === 'KeyT') { setPauseMute(false); setBgmDuck(false); toTitle(game); sfx('click'); }
     return;
   }
   if (game.mode === 'over') {
@@ -457,7 +460,7 @@ function stageShot() {
     // Boss entrance frozen mid-approach: darkened sky, silhouette
     // sliding in from the right, WARNING banner strobing.
     startRun(game);
-    game.level = 1; game.distance = 780; game.warnT = 1.1;
+    game.level = 1; game.distance = 780; game.warnT = 1.9; // early warning: sky already dark (v3)
     game.score = 860; game.ringsGot = 5; game.kills = 11;
     game.plane.y = 250; game.plane.vy = 0;
   } else if (shot === 'clear') {
@@ -513,7 +516,7 @@ function frame(now) {
       else if (ev === 'graze') sfx('graze');
       else if (ev.startsWith('hurt')) sfx('hurt');
       else if (ev === 'fall') sfx('hurt');
-      else if (ev.startsWith('gameover')) sfx('crash');
+      else if (ev.startsWith('gameover')) { setBgmDuck(true); sfx('crash'); } // v3: BGM fades out on death
       else if (ev.startsWith('continue')) sfx('power');
       else if (ev === 'win') sfx('win');
     }

@@ -36,17 +36,21 @@ each ending in a boss fight, threading golden star rings for fuel.
   appear after the first touch only）
 - 點 **BOMB** 鈕放全屏炸彈；標題畫面點選難度（tap BOMB; tap difficulty on title）
 - 點右上 **⏸** 鈕暫停，選單可繼續／重玩本關／回標題（tap ⏸ to pause; resume / restart level / title）
-- 直式拿手機會提示旋轉橫向（portrait phones get a rotate hint）
+- 直式拿手機會提示旋轉橫向，畫面置中並附操作卡、不裁切按鈕
+  （portrait phones get a centred stage, rotate hint and controls
+  card; no button clipping）
 - 右下角「中文 / EN」鈕切換語言（corner button toggles language）
 - 程序生成 chiptune BGM（主旋律＋貝斯＋hi-hat），BOSS 戰自動切換
-  更快更密的戰鬥曲；切到背景自動暫停＋靜音（procedural BGM with a
-  hotter boss loop; hiding the tab auto-pauses and mutes）
+  更快更密的戰鬥曲；GAME OVER 時音樂淡出、續關／重玩／回標題恢復，
+  切到背景自動暫停＋靜音（procedural BGM with a hotter boss loop;
+  it ducks on GAME OVER and restores on continue/restart/title;
+  hiding the tab auto-pauses and mutes）
 
 ### 目標與規則 Goal & rules
 
 - **3 關**，每關結尾都有 **BOSS**（STORM KING → CAPTAIN WHALE →
   IMP MECH）；擊破 BOSS 顯示 **MISSION COMPLETE** 並進入下一關，
-  全破抵達燈塔回家（2,500 m）。BOSS 出現前天空變暗、剪影逼近
+  全破抵達燈塔回家（2,500 m）。BOSS 出現前天空立刻變暗、剪影逼近
   並閃 WARNING，瞄準金色弱點核心（×2 標記永遠畫在火花之上）
   傷害加倍。進入 BOSS 戰火力至少保底雙發，戰中 BOSS 也會
   定期掉 P 膠囊，低火力不會卡牆。

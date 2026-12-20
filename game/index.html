@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 fill=%22%2362B6CB%22/><rect x=%222%22 y=%227%22 width=%2212%22 height=%224%22 fill=%22%23FF7F50%22/></svg>">
 <title>SKY SHARK — Cloud-Isle Flight</title>
 <style>
@@ -10,33 +10,48 @@
     --hero:#FF7F50; --sky:#62B6CB; --mid:#457B9D; --ground:#1B3A4B; --accent:#FFD166;
   }
   *{box-sizing:border-box}
-  html,body{margin:0;height:100%;background:var(--ground);overflow:hidden;
+  html,body{margin:0;width:100%;height:100%;background:var(--ground);overflow:hidden;
     font-family:"Courier New",ui-monospace,monospace}
-  #wrap{height:100%;display:flex;align-items:center;justify-content:center;
+  #wrap{width:100%;height:100%;height:100dvh;display:flex;align-items:center;justify-content:center;
     background:radial-gradient(120% 100% at 50% 0%,var(--mid) 0%,var(--ground) 70%)}
-  canvas{width:min(100vw,177.78vh);aspect-ratio:16/9;display:block;
+  /* The stage never exceeds the viewport width, so no button can
+     clip at the side on any phone: width is capped by both axes
+     and the 16:9 aspect is always preserved whole. */
+  canvas{width:min(100vw,177.78vh);width:min(100dvw,177.78dvh);
+    max-width:100vw;max-width:100dvw;aspect-ratio:16/9;display:block;
     image-rendering:pixelated;image-rendering:crisp-edges;
     box-shadow:0 18px 60px rgba(0,0,0,.55);cursor:pointer;touch-action:none;
     -webkit-user-select:none;user-select:none}
-  /* Portrait phones: the 16:9 stage shrinks to a letterbox strip,
-     so ask for a rotate instead of letting players squint. The hint
-     sits directly under the canvas in the layout flow (retest: the
-     old fixed-bottom hint floated far from the game on tall
-     phones) and is pointer-transparent — the game stays tappable. */
+  /* Portrait phones (v3): the 16:9 stage is a letterbox strip.
+     Instead of pinning it to the top over a tall blank page, the
+     stage, rotate hint and a compact controls card are centred
+     as one stack, so the leftover space is split top/bottom and
+     the card fills what used to be dead blank. The hint and card
+     are pointer-transparent — the game stays tappable. */
   #rotate{display:none;pointer-events:none;text-align:center;
-    padding:16px 12px 8px;color:var(--accent);font-size:19px;
-    font-weight:700;line-height:1.5;text-shadow:2px 2px 0 rgba(18,48,63,.9)}
-  #rotate .big{font-size:44px;display:block;animation:tilt 1.6s ease-in-out infinite}
+    padding:4px 12px 0;color:var(--accent);font-size:18px;
+    font-weight:700;line-height:1.45;text-shadow:2px 2px 0 rgba(18,48,63,.9)}
+  #rotate .big{font-size:34px;display:block;line-height:1.1;
+    animation:tilt 1.6s ease-in-out infinite}
   @keyframes tilt{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
+  #portraitHelp{display:none;pointer-events:none;width:min(92vw,520px);
+    background:rgba(27,58,75,.92);border:3px solid var(--mid);
+    border-top:5px solid var(--accent);color:#FFF6E5;
+    padding:12px 16px 10px;font-size:15px;line-height:1.75;text-align:center}
+  #portraitHelp b{color:var(--accent)}
   @media (orientation:portrait) and (max-width:700px){
     #rotate{display:block}
-    #wrap{flex-direction:column;justify-content:flex-start;padding-top:6vh}
+    #portraitHelp{display:block}
+    #wrap{flex-direction:column;justify-content:center;gap:12px;
+      padding:12px 0}
+    canvas{width:100vw;width:100dvw}
   }
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="game" width="960" height="540" aria-label="Sky Shark flight game"></canvas>
-<div id="rotate" aria-hidden="true"><span class="big">📱</span>ROTATE YOUR DEVICE<br>請旋轉裝置，橫向遊玩更清楚</div></div>
+<div id="rotate" aria-hidden="true"><span class="big">📱</span>ROTATE YOUR DEVICE<br>請旋轉裝置，橫向遊玩更清楚</div>
+<div id="portraitHelp"><b>HOLD</b> to climb · <b>FIRE</b> to shoot · <b>BOMB</b> clears the screen<br>按住上升 · FIRE 射擊 · BOMB 全屏炸彈<br>Fall = -1 hull · 3 continues/level<br>掉入雲海 -1 機身 · 每關 3 次續關</div></div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>
