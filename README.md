@@ -46,9 +46,12 @@ each ending in a boss fight, threading golden star rings for fuel.
 
 - **3 關**，每關結尾都有 **BOSS**（STORM KING → CAPTAIN WHALE →
   IMP MECH）；擊破 BOSS 顯示 **MISSION COMPLETE** 並進入下一關，
-  全破抵達燈塔回家（2,500 m）。BOSS 出現前有 WARNING，瞄準
-  金色弱點核心傷害加倍。
-- **星環 Star rings**：穿過補燃油並累積連擊分數，漏掉連擊歸零。
+  全破抵達燈塔回家（2,500 m）。BOSS 出現前天空變暗、剪影逼近
+  並閃 WARNING，瞄準金色弱點核心（×2 標記永遠畫在火花之上）
+  傷害加倍。進入 BOSS 戰火力至少保底雙發，戰中 BOSS 也會
+  定期掉 P 膠囊，低火力不會卡牆。
+- **星環 Star rings**：穿過補燃油並累積連擊分數，漏掉連擊歸零；
+  BOSS 戰期間暫停生成，競技場保持乾淨。
 - **P 膠囊 P capsule**：強化火力（單發 → 雙發 → 三向散射＋
   跟隨機），受擊降一級。
 - **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格。**沒有墜機
@@ -78,9 +81,10 @@ lighthouse / waterfall isles, dark foreground silhouettes.
 
 `node tools/validate.mjs` flies a shooting autopilot (aims at foes
 and boss cores, dodges shots) through 200 seeded sorties: it clears
-all 3 bosses and wins 200/200, averaging 18.6 rings and 41.6 kills
-(review-fix version: tougher bosses with phase-2 ring-bursts on
-bosses 2–3, 22 continues across 200 sorties, 0 level regressions).
+all 3 bosses and wins 200/200, averaging 13.3 rings and 39.1 kills
+(retest-fix version: boss-entry shot floor Lv2 + in-fight capsules
+cut respawns to 1 across 200 sorties, star rings pause during boss
+fights, 0 level regressions, average score 5,616).
 Boss HP was retuned by measurement: a maxed shotLv3 now needs
 about 5.5 s / 6.9 s / 7.6 s per boss instead of melting them in
 1–3 s. A sortie lasts about 90 seconds.

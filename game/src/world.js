@@ -76,7 +76,7 @@ export function createGame(seed = 1, diff = 'normal') {
     banner: '', bannerT: 0, clearT: 0, clearLevel: 0,
     bombs: 2, chain: 0, chainT: 0, bestChain: 0, grazes: 0, hitstop: 0, bombFlash: 0,
     continues: 0, respawnT: 0, respawnWhy: '', checkpointM: 0,
-    paused: false,
+    paused: false, resultsT: 0,
   };
 }
 
@@ -241,6 +241,7 @@ export function toTitle(g) {
 function endRun(g, mode, reason) {
   g.mode = mode;
   g.endReason = reason;
+  g.resultsT = 0; // results score count-up clock (render.js)
   // The final boss gate sits at 2420 m and distance pauses during
   // the fight, so a win used to report "2420 / 2500 M" — as if the
   // shark fell short. Beating IMP MECH IS reaching home: the win
@@ -255,7 +256,7 @@ export function chainMult(g) { return 1 + Math.min(4, Math.floor(g.chain / 8)); 
 function killFoe(g, foe) {
   foe.dead = true;
   g.kills += 1;
-  g.chain += 1; g.chainT = 3;
+  g.chain += 1; g.chainT = 3.6; // retest: a little more chain slack
   g.bestChain = Math.max(g.bestChain, g.chain);
   g.score += Math.round(FOES[foe.kind].score * chainMult(g) * DIFFS[g.diff].score);
   g.hitstop = Math.max(g.hitstop, 0.028); // hitstop juice
@@ -333,6 +334,18 @@ function stepBoss(g, dt) {
       addFoe(g, 'imp', b.x - 40, b.y + 120);
     }
   }
+  // Retest anti-wall: a P capsule drifts out of the boss every
+  // ~9 s while the player is below max power, so a hit that drops
+  // the shot level mid-fight can be recovered instead of grinding
+  // the boss down at single-shot pace. One capsule at a time.
+  b.dropIn = (b.dropIn === undefined ? 5 : b.dropIn) - dt;
+  if (b.dropIn <= 0) {
+    b.dropIn = 9;
+    if (g.shotLv < 3 && !g.drops.some((d) => d.kind === 'power')) {
+      g.drops.push({ x: b.x - 80, y: b.y, kind: 'power', t: 0 });
+      g.events.push('bosscapsule');
+    }
+  }
   if (Math.hypot(g.plane.x - b.x, g.plane.y - b.y) < 96) hurt(g, 'boss');
 }
 
@@ -352,6 +365,7 @@ export function step(g, input, dt) {
   g.muzzle = Math.max(0, g.muzzle - dt);
   g.bannerT = Math.max(0, g.bannerT - dt);
   g.respawnT = Math.max(0, g.respawnT - dt);
+  if (g.mode === 'win') g.resultsT = (g.resultsT || 0) + dt;
   if (g.mode !== 'play') return g;
   g.bombFlash = Math.max(0, g.bombFlash - dt);
   if (g.hitstop > 0) { g.hitstop -= dt; dt *= 0.12; } // freeze-frame juice
@@ -415,8 +429,17 @@ export function step(g, input, dt) {
     if (g.warnT <= 0) {
       const bhp = Math.round(next.hp * DIFFS[g.diff].bossHp);
       g.boss = { ...next, hp: bhp, maxHp: bhp, x: VIEW.w + 160, y: 265, t: 0,
-        atkIn: 1.6, flash: 0, r: 92 };
+        atkIn: 1.6, flash: 0, r: 92, dropIn: 5 };
       g.warnT = 0;
+      // Retest anti-wall: nobody faces a boss at single-shot Lv1.
+      // Arriving under-powered (or respawning at the boss gate
+      // after hits stripped the shot level) floors the shot at
+      // Lv2 twin fire for the fight; capsules can still raise it.
+      if (g.shotLv < 2) {
+        g.shotLv = 2;
+        g.banner = 'POWER UP!'; g.bannerT = 1.2;
+        g.events.push('power');
+      }
       g.events.push('boss');
     }
   }
@@ -426,8 +449,13 @@ export function step(g, input, dt) {
   const scroll = g.speed * dt * (g.boss ? 0.22 : 1);
   g.spawnIn -= dt;
   if (g.spawnIn <= 0) { spawnIsland(g); g.spawnIn = 4.8 + g.rng() * 2.6; }
-  g.ringIn -= dt;
-  if (g.ringIn <= 0) { spawnRing(g); g.ringIn = 1.9 + g.rng() * 1.7; }
+  // Star rings pause during boss fights (retest): the arena stays
+  // readable and rings stop competing with boss patterns for the
+  // player's line. Rings already on screen keep drifting.
+  if (!g.boss) {
+    g.ringIn -= dt;
+    if (g.ringIn <= 0) { spawnRing(g); g.ringIn = 1.9 + g.rng() * 1.7; }
+  }
   g.birdIn -= dt;
   if (g.birdIn <= 0) { spawnBird(g); g.birdIn = 4.4 + g.rng() * 3.8; }
   if (!g.boss) {
@@ -566,11 +594,13 @@ export function step(g, input, dt) {
       hurt(g, 'shot');
       if (g.mode !== 'play') return g;
     } else if (!s.grazed && sd < 48) {
-      // Graze (Danmaku Unlimited): skim bullets for score + chain time.
+      // Graze (Danmaku Unlimited): skim bullets for score + chain
+      // time. Retest: reward doubled and the chain floor raised so
+      // deliberate grazing is worth the risk it asks for.
       s.grazed = true;
       g.grazes += 1;
-      g.chainT = Math.max(g.chainT, 1.6);
-      g.score += 5 * chainMult(g);
+      g.chainT = Math.max(g.chainT, 2.2);
+      g.score += 10 * chainMult(g);
       burst(g, plane.x + 26, plane.y - 18, '#FFD166', 5, 80);
       g.events.push('graze');
     }

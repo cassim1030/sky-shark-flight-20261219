@@ -21,6 +21,7 @@ import {
   VIEW,
   GOAL_M,
   MISSIONS,
+  BOSSES,
   instruments,
   missionTier,
 } from './world.js';
@@ -67,7 +68,9 @@ export const BUTTONS = {
   diffEasy: { x: 306, y: 354, w: 104, h: 30 },
   diffNormal: { x: 428, y: 354, w: 104, h: 30 },
   diffHard: { x: 550, y: 354, w: 104, h: 30 },
-  pause: { x: 892, y: 72, w: 52, h: 52 },
+  // 64 logical px: on a ~694px-wide phone canvas that is ~46 real
+  // px, clearing the 44px touch-target floor (52 was only ~38px).
+  pause: { x: 884, y: 70, w: 64, h: 64 },
   resume: { x: 360, y: 238, w: 240, h: 52 },
   restart: { x: 360, y: 304, w: 240, h: 52 },
   toTitle: { x: 360, y: 370, w: 240, h: 52 },
@@ -447,35 +450,50 @@ function paintBoss(ctx, g) {
   if (!g.boss) return;
   const boss = g.boss;
   paintMonster(ctx, boss.kind, boss.x, boss.y, 252, boss.t, boss.flash);
-  // Weak-point core (double damage): external reviewers could not
-  // find the ×2 spot, so it now shouts — a breathing gold glow, two
-  // counter-pulsing rings (gold outside, magenta inside, matching
-  // the enemy-bullet danger colour), a hot centre dot and a ×2 tag.
+}
+
+// Weak-point core (double damage), painted LAST in the world pass —
+// after projectiles and hit particles. Retest found the marker
+// buried under additive hit-particle overexposure exactly when the
+// player was landing core hits, so it now sits on top of the sparks:
+// breathing gold glow, two counter-pulsing rings (gold outside,
+// magenta inside, matching the enemy-bullet danger colour), a hot
+// centre dot and a big ×2 tag on its own dark pill.
+function paintBossCore(ctx, g) {
+  if (!g.boss) return;
+  const boss = g.boss;
   const cx = boss.x - 34;
   const pulse = Math.sin(g.t * 8);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const glow = ctx.createRadialGradient(cx, boss.y, 2, cx, boss.y, 52);
-  glow.addColorStop(0, 'rgba(255,209,102,' + (0.55 + pulse * 0.2) + ')');
+  const glow = ctx.createRadialGradient(cx, boss.y, 2, cx, boss.y, 56);
+  glow.addColorStop(0, 'rgba(255,209,102,' + (0.5 + pulse * 0.18) + ')');
   glow.addColorStop(1, 'rgba(255,209,102,0)');
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(cx, boss.y, 52, 0, TAU);
+  ctx.arc(cx, boss.y, 56, 0, TAU);
   ctx.fill();
   ctx.restore();
-  ringStroke(ctx, cx, boss.y, 34 + pulse * 5, PAL.accent, 5, 0.95, false);
-  ringStroke(ctx, cx, boss.y, 24 - pulse * 4, '#FF2E88', 4, 0.95, false);
+  ringStroke(ctx, cx, boss.y, 38 + pulse * 5, PAL.accent, 6, 0.98, false);
+  ringStroke(ctx, cx, boss.y, 27 - pulse * 4, '#FF2E88', 5, 0.98, false);
   ctx.save();
   ctx.fillStyle = PAL.ink;
   ctx.beginPath();
-  ctx.arc(cx, boss.y, 9, 0, TAU);
+  ctx.arc(cx, boss.y, 10, 0, TAU);
   ctx.fill();
   ctx.fillStyle = PAL.accent;
   ctx.beginPath();
-  ctx.arc(cx, boss.y, 6 + pulse * 1.5, 0, TAU);
+  ctx.arc(cx, boss.y, 7 + pulse * 1.5, 0, TAU);
   ctx.fill();
   ctx.restore();
-  centred(ctx, '×2', cx, boss.y - 48, 17, PAL.accent);
+  // ×2 tag: dark pill + gold rule so it survives bright clouds and
+  // particle wash; 26px type, up from the easily-missed 17px.
+  ctx.save();
+  ctx.globalAlpha = 0.85;
+  box(ctx, cx - 27, boss.y - 78, 54, 36, PAL.ground);
+  ctx.restore();
+  box(ctx, cx - 27, boss.y - 78, 54, 4, PAL.accent);
+  centred(ctx, '×2', cx, boss.y - 59, 26, PAL.accent);
 }
 
 function paintProjectiles(ctx, g) {
@@ -639,8 +657,8 @@ function paintTouchButtons(ctx, g) {
   box(ctx, p.x, p.y, p.w, p.h, PAL.ground);
   ctx.restore();
   box(ctx, p.x, p.y, p.w, 4, PAL.accent);
-  box(ctx, p.x + 15, p.y + 14, 8, 24, PAL.cream);
-  box(ctx, p.x + 29, p.y + 14, 8, 24, PAL.cream);
+  box(ctx, p.x + 19, p.y + 17, 9, 30, PAL.cream);
+  box(ctx, p.x + 36, p.y + 17, 9, 30, PAL.cream);
 }
 
 function paintBossBar(ctx, g) {
@@ -709,17 +727,26 @@ function paintHud(ctx, g, L) {
   blit(ctx, 'plane', 22 + (VIEW.w - 44) * progress, VIEW.h - 19, 30);
 
   // Left status column: level, shot tier, bombs, chain, graze.
-  centred(ctx, 'LEVEL ' + g.level, 66, 84, 19, PAL.cream);
-  if (g.shotLv > 1) centred(ctx, 'SHOT Lv' + g.shotLv, 66, 106, 14, PAL.accent);
-  centred(ctx, '💣×' + g.bombs, 66, 130, 16, g.bombs > 0 ? PAL.accent : PAL.mid);
+  // Retest fix: centred at x=66 the LEVEL line rendered clipped
+  // ('EVEL 1') against the left edge. The column now centres at
+  // x=92 on its own dark pill, so every line clears the edge with
+  // margin and stays readable over bright islands and cloud sea.
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  box(ctx, 12, 68, 160, 152, PAL.ground);
+  ctx.restore();
+  box(ctx, 12, 68, 160, 4, PAL.accent);
+  centred(ctx, 'LEVEL ' + g.level, 92, 90, 20, PAL.cream);
+  if (g.shotLv > 1) centred(ctx, 'SHOT Lv' + g.shotLv, 92, 114, 14, PAL.accent);
+  centred(ctx, '💣×' + g.bombs, 92, 136, 16, g.bombs > 0 ? PAL.accent : PAL.mid);
   if (g.chain > 2) {
     const multiplier = 1 + Math.min(4, Math.floor(g.chain / 8));
-    centred(ctx, 'CHAIN ' + g.chain + '  ×' + multiplier, 66, 154, 15, PAL.accent);
-    box(ctx, 26, 162, 80 * Math.max(0, g.chainT / 3), 4, PAL.accent);
+    centred(ctx, 'CHAIN ' + g.chain + '  ×' + multiplier, 92, 160, 15, PAL.accent);
+    box(ctx, 52, 168, 80 * Math.max(0, g.chainT / 3.6), 4, PAL.accent);
   }
-  if (g.grazes > 0) centred(ctx, 'GRAZE ' + g.grazes, 66, 182, 13, PAL.skyLight);
+  if (g.grazes > 0) centred(ctx, 'GRAZE ' + g.grazes, 92, 188, 13, PAL.skyLight);
   // Unlimited continues, counted: respawn stays on the same level.
-  centred(ctx, L.continues + ' ×' + g.continues, 66, 206, 13,
+  centred(ctx, L.continues + ' ×' + g.continues, 92, 210, 13,
     g.respawnT > 0 ? PAL.accent : PAL.skyLight);
 
   paintBossBar(ctx, g);
@@ -831,8 +858,13 @@ function paintResults(ctx, g, L, best) {
   const medalLine = tier
     ? L.medal + ' ' + L.tiers[tier] + ' (' + MISSIONS.find((m) => m.id === tier).rings + '★)'
     : L.noMedal;
+  // Score count-up (retest polish): the total rolls up over ~1.2 s
+  // with an ease-out so the final number lands with weight instead
+  // of appearing flat. world.js advances g.resultsT in win mode.
+  const roll = Math.min(1, (g.resultsT || 0) / 1.2);
+  const shownScore = Math.round(g.score * (1 - Math.pow(1 - roll, 3)));
   const rows = [
-    L.score + '  ' + g.score,
+    L.score + '  ' + shownScore,
     '★ ' + g.ringsGot + '   ' + L.bestCombo + ' x' + g.bestCombo,
     // Goal actually reached (2500/2500) + levels, not 2420/2500.
     // Kept compact so the row stays inside the results plate.
@@ -848,9 +880,34 @@ function paintResults(ctx, g, L, best) {
   paintBigButton(ctx, BUTTONS.again, L.again, g.t);
 }
 
-// Strobing WARNING banner that heralds each boss (twice a second).
+// Boss entrance (retest upgrade): the sky darkens and the boss
+// looms in as a black silhouette sliding from the right edge while
+// the WARNING banner strobes over it — dread first, details later.
+// The silhouette is the real boss sprite under brightness(0), so
+// each boss keeps its own unmistakable outline.
 function paintWarning(ctx, g, L) {
-  if (g.warnT <= 0 || Math.floor(g.t * 4) % 2 !== 0) return;
+  if (g.warnT <= 0) return;
+  const next = BOSSES[g.bossesDown];
+  const progress = Math.min(1, Math.max(0, 1 - g.warnT / 2.2));
+  ctx.save();
+  ctx.globalAlpha = 0.25 + progress * 0.35;
+  box(ctx, 0, 0, VIEW.w, VIEW.h, PAL.ink);
+  ctx.restore();
+  if (next) {
+    const img = sprites.get(next.kind);
+    if (loaded(img)) {
+      const width = 252;
+      const height = heightForWidth(img, width);
+      const x = VIEW.w + 100 - progress * 260;
+      const y = 265 + Math.sin(g.t * 2.2) * 14;
+      ctx.save();
+      ctx.globalAlpha = 0.35 + progress * 0.55;
+      ctx.filter = 'brightness(0)';
+      ctx.drawImage(img, x - width / 2, y - height / 2, width, height);
+      ctx.restore();
+    }
+  }
+  if (Math.floor(g.t * 4) % 2 !== 0) return;
   box(ctx, 0, 196, VIEW.w, 92, 'rgba(230,57,70,0.88)');
   box(ctx, 0, 196, VIEW.w, 6, PAL.accent);
   box(ctx, 0, 282, VIEW.w, 6, PAL.accent);
@@ -937,6 +994,9 @@ export function render(ctx, g, L, best) {
   }
   paintSpeedStreaks(ctx, g);
   paintForeground(ctx, g);
+  // Weak-point core above particles/streaks/foreground (retest):
+  // the ×2 target must never hide under its own hit sparks.
+  paintBossCore(ctx, g);
   ctx.restore();
 
   if (g.flash > 0) {

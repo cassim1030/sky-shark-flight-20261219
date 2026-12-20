@@ -20,22 +20,23 @@
     -webkit-user-select:none;user-select:none}
   /* Portrait phones: the 16:9 stage shrinks to a letterbox strip,
      so ask for a rotate instead of letting players squint. The hint
-     is pointer-transparent — the game stays tappable underneath. */
-  #rotate{display:none;position:fixed;inset:auto 0 0 0;z-index:5;
-    pointer-events:none;text-align:center;padding:18px 12px 26px;
-    color:var(--accent);font-size:19px;font-weight:700;line-height:1.5;
-    text-shadow:2px 2px 0 rgba(18,48,63,.9)}
+     sits directly under the canvas in the layout flow (retest: the
+     old fixed-bottom hint floated far from the game on tall
+     phones) and is pointer-transparent — the game stays tappable. */
+  #rotate{display:none;pointer-events:none;text-align:center;
+    padding:16px 12px 8px;color:var(--accent);font-size:19px;
+    font-weight:700;line-height:1.5;text-shadow:2px 2px 0 rgba(18,48,63,.9)}
   #rotate .big{font-size:44px;display:block;animation:tilt 1.6s ease-in-out infinite}
   @keyframes tilt{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
   @media (orientation:portrait) and (max-width:700px){
     #rotate{display:block}
-    #wrap{align-items:flex-start;padding-top:8vh}
+    #wrap{flex-direction:column;justify-content:flex-start;padding-top:6vh}
   }
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="game" width="960" height="540" aria-label="Sky Shark flight game"></canvas></div>
-<div id="rotate" aria-hidden="true"><span class="big">📱</span>ROTATE YOUR DEVICE<br>請旋轉裝置，橫向遊玩更清楚</div>
+<div id="wrap"><canvas id="game" width="960" height="540" aria-label="Sky Shark flight game"></canvas>
+<div id="rotate" aria-hidden="true"><span class="big">📱</span>ROTATE YOUR DEVICE<br>請旋轉裝置，橫向遊玩更清楚</div></div>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

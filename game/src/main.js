@@ -362,6 +362,13 @@ function stageShot() {
     game.level = 2; game.bossesDown = 1; game.score = 1730;
     game.kills = 21; game.ringsGot = 9; game.continues = 1;
     game.paused = true;
+  } else if (shot === 'warning') {
+    // Boss entrance frozen mid-approach: darkened sky, silhouette
+    // sliding in from the right, WARNING banner strobing.
+    startRun(game);
+    game.level = 1; game.distance = 780; game.warnT = 1.1;
+    game.score = 860; game.ringsGot = 5; game.kills = 11;
+    game.plane.y = 250; game.plane.vy = 0;
   } else if (shot === 'clear') {
     startRun(game);
     game.level = 1; game.bossesDown = 1; game.clearLevel = 1; game.clearT = 2.4;
@@ -379,6 +386,7 @@ function stageShot() {
     game.fuel = 46;
     prevBest = 900; // staged record this run beats -> NEW BEST shows
     step(game, { climb: true, throttle: 0 }, 0.2);
+    game.resultsT = 1.5; // staged screenshot: count-up already landed
     saveBest();
   }
 }
@@ -420,6 +428,7 @@ function frame(now) {
     setEngine(game.mode === 'play', game.speed);
   } else {
     game.t += dt;
+    if (game.mode === 'win') game.resultsT = (game.resultsT || 0) + dt;
   }
   render(ctx, game, STRINGS[lang], best);
   requestAnimationFrame(frame);
