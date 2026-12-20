@@ -195,8 +195,9 @@ function gameOver(g, why) {
   g.resultsT = 0; // menu-age clock: main.js ignores stray inputs
   g.gameOvers += 1;
   g.bounceT = 0;
-  g.shake = 14;
-  g.flash = 0.5;
+  g.shake = 0; // GAME OVER menu must be rock-stable, no jitter
+  g.flash = 0;
+  g.hitstop = 0;
   g.combo = 0;
   g.chain = 0; g.chainT = 0;
   burst(g, g.plane.x, g.plane.y, '#FF7F50', 42, 250);
@@ -333,6 +334,7 @@ export function toTitle(g) {
 }
 
 function endRun(g, mode, reason) {
+  g.shake = 0; g.flash = 0; g.hitstop = 0; // results screen stable
   g.mode = mode;
   g.endReason = reason;
   g.resultsT = 0; // results score count-up clock (render.js)
@@ -376,7 +378,7 @@ function bossDown(g) {
       t: -i * 0.14, scale: 1.5 + g.rng() });
   }
   burst(g, b.x, b.y, '#FF7F50', 46, 260);
-  g.shake = 12;
+  g.shake = 0; // MISSION COMPLETE screen: no shake
   g.boss = null;
   g.shots.length = 0;
   g.bossesDown += 1;
@@ -447,6 +449,12 @@ function stepBoss(g, dt) {
 export function step(g, input, dt) {
   g.events.length = 0;
   if (g.paused) return g; // frozen: no timers, no motion, no fuel burn
+  if (g.mode === 'over' || g.mode === 'win') {
+    // Menu/results: background fully frozen, no shake/jitter ever.
+    g.shake = 0; g.flash = 0;
+    g.resultsT = (g.resultsT || 0) + dt;
+    return g;
+  }
   g.t += dt;
   for (const p of g.particles) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.life -= dt;

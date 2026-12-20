@@ -151,6 +151,7 @@ function begin() {
 function setPaused(on) {
   if (game.mode !== 'play') return;
   game.paused = Boolean(on);
+  if (game.paused) { game.shake = 0; game.flash = 0; } // frozen pause screen
   setPauseMute(game.paused); // silence engine + BGM + effects paused
   // Review fix: do NOT clear held keys/pointers here. The old
   // keys.clear() meant a player still physically holding SPACE/W
@@ -519,7 +520,7 @@ function frame(now) {
     if (before === 'play' && game.mode !== 'play') saveBest();
     setEngine(game.mode === 'play', game.speed);
   } else {
-    game.t += dt;
+    if (game.mode !== 'over' && game.mode !== 'win') game.t += dt; // menus frozen
     if (game.mode === 'win') game.resultsT = (game.resultsT || 0) + dt;
   }
   render(ctx, game, STRINGS[lang], best);

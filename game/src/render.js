@@ -953,7 +953,7 @@ function paintGameOver(ctx, g, L, best) {
     left > 0 ? PAL.accent : PAL.scarf);
   paintBigButton(ctx, BUTTONS.overContinue,
     left > 0 ? L.continueBtn + ' ×' + left : L.continueBtn + ' ×0',
-    g.t, left <= 0);
+    0, left <= 0); // no pulsing/jitter on GAME OVER menu
   paintBigButton(ctx, BUTTONS.overRestart, L.restartLevel, 0);
   paintBigButton(ctx, BUTTONS.overTitle, L.toTitle, 0);
 }
@@ -1055,7 +1055,7 @@ function paintLanguageToggle(ctx, L) {
 
 export function render(ctx, g, L, best) {
   ctx.save();
-  if (g.shake > 0) {
+  if (g.shake > 0 && g.mode === 'play' && !g.paused && g.clearT <= 0) { // menus/pause/clear never shake
     ctx.translate(
       (scatter(g.t * 91) - 0.5) * g.shake,
       (scatter(g.t * 57) - 0.5) * g.shake,
