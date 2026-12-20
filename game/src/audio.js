@@ -1,10 +1,20 @@
-// audio.js — synthesized WebAudio effects, no audio files.
-// Engine hum tracks throttle; rings chime up the combo scale.
+// audio.js — synthesized WebAudio effects + procedural chiptune BGM,
+// no audio files. Engine hum tracks throttle; rings chime up the
+// combo scale. BGM is a lookahead-scheduled step sequencer (lead +
+// bass + noise hat): a breezy loop for flight, a faster, denser
+// minor-key loop while a boss is on screen. It starts on the first
+// user gesture (ensureAudio is only called from input handlers) and
+// obeys the same mute / pause-mute switches as every other sound.
 
 let ctx = null;
 let engine = null;
 let muted = false;
 let pauseMuted = false; // pause menu silences everything until resume
+let bgmMode = 'normal'; // 'normal' | 'boss'
+let bgmGain = null;
+let bgmTimer = null;
+let bgmStep = 0;
+let bgmNextAt = 0;
 
 export function ensureAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
@@ -21,7 +31,99 @@ export function ensureAudio() {
     osc.connect(filter).connect(gain).connect(ctx.destination);
     osc.start();
     engine = { osc, gain };
+    bgmGain = ctx.createGain();
+    bgmGain.gain.value = muted || pauseMuted ? 0 : 1;
+    bgmGain.connect(ctx.destination);
+    bgmNextAt = ctx.currentTime + 0.06;
+    // Lookahead scheduler: tick often, schedule notes slightly ahead
+    // so timing stays sample-accurate even if a frame hitches.
+    bgmTimer = setInterval(scheduleBgm, 70);
+    scheduleBgm();
   } catch { ctx = null; }
+}
+
+// --- Procedural BGM -------------------------------------------------
+// 32 eighth-note steps (4 bars). 0 = rest. Flight loop rides a sunny
+// C–G–Am–F progression; the boss loop drops to D minor, runs faster,
+// fills the rests and doubles the hat — same instruments, more menace.
+const BGM = {
+  normal: {
+    stepDur: 0.205,
+    lead: [72, 0, 76, 79, 76, 0, 72, 0, 74, 0, 79, 74, 71, 0, 74, 0,
+           69, 0, 72, 76, 81, 0, 76, 72, 74, 0, 72, 74, 76, 0, 0, 0],
+    bass: [48, 0, 55, 0, 48, 0, 55, 0, 43, 0, 50, 0, 43, 0, 50, 0,
+           45, 0, 52, 0, 45, 0, 52, 0, 41, 0, 48, 0, 41, 0, 48, 0],
+    hatEvery: 2, leadVol: 0.040, bassVol: 0.085,
+  },
+  boss: {
+    stepDur: 0.155,
+    lead: [74, 74, 0, 77, 74, 0, 81, 79, 77, 0, 74, 0, 72, 74, 70, 0,
+           74, 74, 0, 77, 82, 0, 81, 79, 77, 76, 74, 72, 70, 69, 74, 0],
+    bass: [38, 38, 0, 38, 41, 0, 38, 0, 36, 36, 0, 36, 39, 0, 36, 0,
+           38, 38, 0, 38, 41, 0, 45, 0, 43, 0, 41, 0, 38, 0, 38, 0],
+    hatEvery: 1, leadVol: 0.046, bassVol: 0.105,
+  },
+};
+const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+function bgmNote(midi, at, dur, type, vol) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = midiHz(midi);
+  gain.gain.setValueAtTime(vol, at);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  osc.connect(gain).connect(bgmGain);
+  osc.start(at);
+  osc.stop(at + dur + 0.02);
+}
+
+let noiseBuf = null;
+function bgmHat(at, vol) {
+  if (!noiseBuf) {
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 0.05, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'highpass';
+  filter.frequency.value = 6500;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(vol, at);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+  src.connect(filter).connect(gain).connect(bgmGain);
+  src.start(at);
+}
+
+function scheduleBgm() {
+  if (!ctx || !bgmGain) return;
+  const pat = BGM[bgmMode] || BGM.normal;
+  while (bgmNextAt < ctx.currentTime + 0.22) {
+    const i = bgmStep % 32;
+    const at = Math.max(bgmNextAt, ctx.currentTime);
+    if (pat.lead[i]) bgmNote(pat.lead[i], at, pat.stepDur * 0.92, 'square', pat.leadVol);
+    if (pat.bass[i]) bgmNote(pat.bass[i], at, pat.stepDur * 0.95, 'triangle', pat.bassVol);
+    if (i % pat.hatEvery === 1 % pat.hatEvery) bgmHat(at, bgmMode === 'boss' ? 0.020 : 0.013);
+    bgmStep += 1;
+    bgmNextAt += pat.stepDur;
+  }
+}
+
+// main.js reports boss presence every frame; switching is instant
+// (next scheduled step) and never restarts the loop from bar one.
+export function setBgm(mode) {
+  bgmMode = mode === 'boss' ? 'boss' : 'normal';
+}
+export function bgmState() {
+  return { mode: bgmMode, running: Boolean(ctx && bgmTimer), step: bgmStep, muted, pauseMuted };
+}
+
+function applyBgmGain() {
+  if (bgmGain && ctx) {
+    bgmGain.gain.setTargetAtTime(muted || pauseMuted ? 0 : 1, ctx.currentTime, 0.05);
+  }
 }
 
 export function setEngine(on, speed) {
@@ -71,10 +173,12 @@ export function sfx(name, combo = 1) {
 export function setPauseMute(on) {
   pauseMuted = Boolean(on);
   if (pauseMuted && engine) engine.gain.gain.value = 0;
+  applyBgmGain(); // BGM silences with the pause menu / hidden tab
 }
 
 export function toggleMute() {
   muted = !muted;
   if (muted && engine) engine.gain.gain.value = 0;
+  applyBgmGain(); // M mutes music and effects together
   return muted;
 }

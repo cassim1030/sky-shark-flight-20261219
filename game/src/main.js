@@ -2,10 +2,15 @@
 // Hold mouse/touch/W/↑ to climb, SPACE/J/FIRE to shoot, ←/→ throttle.
 // P/Esc or the on-screen button pauses (resume / restart level /
 // title). M mute, L language. Best score persists sandbox-safely.
+// External-review fixes in this file: per-pointerId multi-touch
+// tracking (releasing one finger never clears another finger's
+// climb/fire), gamepad support, pause that keeps held keys held,
+// tab-hide auto-pause+mute, touch buttons only after a real touch,
+// and a NEW BEST flag for the win screen.
 
 import { createGame, startRun, step, restartLevel, toTitle } from './world.js';
 import { render, BUTTONS } from './render.js';
-import { ensureAudio, setEngine, setPauseMute, sfx, toggleMute } from './audio.js';
+import { ensureAudio, setEngine, setPauseMute, setBgm, bgmState, sfx, toggleMute } from './audio.js';
 
 const STRINGS = {
   en: {
@@ -15,7 +20,7 @@ const STRINGS = {
     how3: '← → throttle · rings = fuel · P capsule = stronger shot',
     how4: 'X / BOMB = smart bomb · graze bullets = chain score!',
     how5: 'Downed? Respawn at this level — never back to level 1!',
-    how6: 'P / Esc / ⏸ button = pause menu',
+    how6: 'P / Esc / ⏸ = pause · gamepad supported · M = music/sound',
     paused: 'PAUSED', resume: '▶ RESUME',
     restartLevel: '↻ RESTART LEVEL', toTitle: '⌂ TITLE',
     continues: 'CONTINUES',
@@ -25,7 +30,7 @@ const STRINGS = {
     levelClear: (n) => 'LEVEL ' + n + ' CLEAR!',
     nextLevel: (n) => '▶ LEVEL ' + n + ' — get ready…',
     finalClear: 'ALL LEVELS CLEAR — HOME AT LAST!',
-    start: '▶ TAKE OFF', again: '↻ FLY AGAIN', best: 'BEST',
+    start: '▶ TAKE OFF', again: '↻ FLY AGAIN', best: 'BEST', newBest: 'NEW BEST!',
     alt: 'ALT', spd: 'SPD', hdg: 'HDG', dist: 'DIST',
     fuel: 'FUEL', hull: 'HULL', score: 'SCORE', combo: 'COMBO',
     win: '🏠 HOME!',
@@ -43,7 +48,7 @@ const STRINGS = {
     how3: '← → 油門 · 星環補油 · P 膠囊強化火力',
     how4: 'X / BOMB 鈕 = 全屏炸彈 · 擦彈 = 連鎖分！',
     how5: '被擊落在本關檢查點重生，不會回第一關！',
-    how6: 'P / Esc / ⏸ 鈕 = 暫停選單',
+    how6: 'P / Esc / ⏸ = 暫停 · 支援搖桿 · M = 音樂/音效',
     paused: '已暫停', resume: '▶ 繼續',
     restartLevel: '↻ 重玩本關', toTitle: '⌂ 回標題',
     continues: '續關',
@@ -53,7 +58,7 @@ const STRINGS = {
     levelClear: (n) => '第 ' + n + ' 關 CLEAR！',
     nextLevel: (n) => '▶ 第 ' + n + ' 關 — 準備…',
     finalClear: '全關卡 CLEAR — 回到家了！',
-    start: '▶ 起飛', again: '↻ 再飛一次', best: '最佳',
+    start: '▶ 起飛', again: '↻ 再飛一次', best: '最佳', newBest: '新紀錄！',
     alt: '高度', spd: '速度', hdg: '航向', dist: '距離',
     fuel: '燃油', hull: '機身', score: '分數', combo: '連擊',
     win: '🏠 到家了！',
@@ -93,7 +98,10 @@ let lang = params.get('lang') || store.get('sky-shark-lang') ||
 if (!STRINGS[lang]) lang = 'en';
 
 let best = Number(store.get('sky-shark-best')) || 0;
+let prevBest = best; // record to beat this run, for the NEW BEST flag
 const game = createGame(seed, store.get('sky-shark-diff') || 'normal');
+game.newBest = false;
+game.touchSeen = false; // FIRE/BOMB buttons appear after first touch
 const input = { climb: false, throttle: 0, fire: false, bomb: false };
 const keys = new Set();
 
@@ -102,26 +110,33 @@ function saveBest() {
     best = game.score;
     store.set('sky-shark-best', String(best));
   }
+  // Win screen celebrates only a record broken THIS run.
+  game.newBest = game.score > prevBest && game.score > 0;
 }
 
 function begin() {
   ensureAudio();
   setPauseMute(false);
+  prevBest = best;
   game.seed = (Date.now() % 100000) + 1;
+  const touchSeen = game.touchSeen;
   startRun(game);
+  game.newBest = false;
+  game.touchSeen = touchSeen; // startRun resets state; keep the flag
   sfx('start');
 }
 
 function setPaused(on) {
   if (game.mode !== 'play') return;
   game.paused = Boolean(on);
-  setPauseMute(game.paused); // silence engine + effects while paused
-  input.climb = false;
-  input.fire = false;
+  setPauseMute(game.paused); // silence engine + BGM + effects paused
+  // Review fix: do NOT clear held keys/pointers here. The old
+  // keys.clear() meant a player still physically holding SPACE/W
+  // resumed into a dead stick until they re-pressed. Physical state
+  // is tracked continuously (keyup/pointerup still fire while
+  // paused), so pollInput() simply re-reads it on resume. Only the
+  // edge-triggered bomb is dropped so it cannot fire late.
   input.bomb = false;
-  fireHeld = false;
-  pointerHeld = false;
-  keys.clear();
   if (!game.paused) sfx('click');
 }
 
@@ -137,11 +152,31 @@ function canvasPos(event) {
   };
 }
 
+// Multi-touch (review fix, verified bug): every active pointer is
+// tracked by pointerId with its own role. The old code had two
+// global window pointerup handlers that cleared climb AND fire for
+// everyone, so lifting the FIRE finger also dropped the climb
+// finger (and vice versa) — unplayable two-thumb control. Now
+// releasing a pointer removes only that pointer's role.
+const activePointers = new Map(); // pointerId -> 'climb'|'fire'|'ui'
+const pointerRole = (role) => {
+  for (const r of activePointers.values()) if (r === role) return true;
+  return false;
+};
+
 canvas.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   ensureAudio();
+  // First real touch reveals the FIRE/BOMB thumb buttons (and makes
+  // this very tap able to hit them); mouse-only desktops never see
+  // them. Pen counts as touch-like for this purpose.
+  if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+    game.touchSeen = true;
+  }
   const { x, y } = canvasPos(event);
+  const ui = () => activePointers.set(event.pointerId, 'ui');
   if (inButton(BUTTONS.lang, x, y)) {
+    ui();
     lang = lang === 'en' ? 'zh' : 'en';
     store.set('sky-shark-lang', lang);
     sfx('click');
@@ -149,24 +184,33 @@ canvas.addEventListener('pointerdown', (event) => {
   }
   if (game.mode === 'title') {
     for (const [key, btn] of [['easy', BUTTONS.diffEasy], ['normal', BUTTONS.diffNormal], ['hard', BUTTONS.diffHard]]) {
-      if (inButton(btn, x, y)) { game.diff = key; store.set('sky-shark-diff', key); sfx('click'); return; }
+      if (inButton(btn, x, y)) { ui(); game.diff = key; store.set('sky-shark-diff', key); sfx('click'); return; }
     }
   }
-  if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { begin(); return; }
-  if (game.mode === 'win' && inButton(BUTTONS.again, x, y)) { begin(); return; }
+  if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { ui(); begin(); return; }
+  if (game.mode === 'win' && inButton(BUTTONS.again, x, y)) { ui(); begin(); return; }
   if (game.paused) {
+    ui();
     if (inButton(BUTTONS.resume, x, y)) setPaused(false);
     else if (inButton(BUTTONS.restart, x, y)) { setPauseMute(false); restartLevel(game); sfx('start'); }
     else if (inButton(BUTTONS.toTitle, x, y)) { setPauseMute(false); toTitle(game); sfx('click'); }
     return;
   }
-  if (game.mode === 'play' && inButton(BUTTONS.pause, x, y)) { setPaused(true); return; }
-  if (game.mode === 'play' && inButton(BUTTONS.fire, x, y)) { fireHeld = true; return; }
-  if (game.mode === 'play' && inButton(BUTTONS.bomb, x, y)) { input.bomb = true; return; }
-  input.climb = true;
+  if (game.mode === 'play' && inButton(BUTTONS.pause, x, y)) { ui(); setPaused(true); return; }
+  if (game.mode === 'play' && game.touchSeen && inButton(BUTTONS.fire, x, y)) {
+    activePointers.set(event.pointerId, 'fire');
+    return;
+  }
+  if (game.mode === 'play' && game.touchSeen && inButton(BUTTONS.bomb, x, y)) {
+    ui();
+    input.bomb = true;
+    return;
+  }
+  activePointers.set(event.pointerId, 'climb');
 });
-window.addEventListener('pointerup', () => { input.climb = false; fireHeld = false; });
-canvas.addEventListener('pointerleave', () => { input.climb = false; });
+const releasePointer = (event) => activePointers.delete(event.pointerId);
+window.addEventListener('pointerup', releasePointer);
+window.addEventListener('pointercancel', releasePointer);
 
 window.addEventListener('keydown', (event) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
@@ -197,19 +241,55 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
 
-let fireHeld = false;
-function pollKeys() {
-  input.climb = pointerHeld || keys.has('ArrowUp') || keys.has('KeyW');
-  input.fire = fireHeld || keys.has('Space') || keys.has('KeyJ');
-  input.throttle = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) +
-    (keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : 0);
+// Gamepad (review fix): standard mapping, polled every frame.
+// Left stick up / dpad-up climbs, stick X / dpad L-R throttles,
+// A or X fires, B or Y bombs, Start pauses (and starts from the
+// title / win screens). Edge detection keeps bomb/pause single-shot.
+const padPrev = [];
+let padSeen = false;
+function pollGamepad() {
+  const pad = { climb: false, fire: false, throttle: 0 };
+  let pads = [];
+  try { pads = navigator.getGamepads ? navigator.getGamepads() : []; } catch { pads = []; }
+  const gp = pads && [...pads].find((p) => p && p.connected);
+  if (!gp) return pad;
+  padSeen = true;
+  const btn = (i) => Boolean(gp.buttons[i] && gp.buttons[i].pressed);
+  const edge = (i) => btn(i) && !padPrev[i];
+  const ax = gp.axes[0] || 0;
+  const ay = gp.axes[1] || 0;
+  pad.climb = ay < -0.35 || btn(12);
+  pad.fire = btn(0) || btn(2); // A / X
+  pad.throttle = (ax > 0.35 || btn(15) ? 1 : 0) + (ax < -0.35 || btn(14) ? -1 : 0);
+  if ((edge(1) || edge(3)) && game.mode === 'play' && !game.paused) input.bomb = true; // B / Y
+  if (edge(9)) { // Start
+    ensureAudio();
+    if (game.mode === 'play') setPaused(!game.paused);
+    else begin();
+  }
+  for (let i = 0; i < gp.buttons.length; i++) padPrev[i] = btn(i);
+  return pad;
 }
-let pointerHeld = false;
-canvas.addEventListener('pointerdown', (event) => {
-  const { x, y } = canvasPos(event);
-  if (!game.paused && !(game.mode === 'play' && (inButton(BUTTONS.fire, x, y) || inButton(BUTTONS.bomb, x, y) || inButton(BUTTONS.pause, x, y)))) pointerHeld = true;
+
+function pollInput() {
+  const pad = pollGamepad();
+  input.climb = pointerRole('climb') || keys.has('ArrowUp') || keys.has('KeyW') || pad.climb;
+  input.fire = pointerRole('fire') || keys.has('Space') || keys.has('KeyJ') || pad.fire;
+  input.throttle = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) +
+    (keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : 0) + pad.throttle;
+  input.throttle = Math.max(-1, Math.min(1, input.throttle));
+}
+
+// Tab/app hidden: auto-pause mid-flight and silence everything
+// (BGM included) instead of burning fuel in the background.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (game.mode === 'play' && !game.paused) setPaused(true);
+    else setPauseMute(true);
+  } else if (!game.paused) {
+    setPauseMute(false);
+  }
 });
-window.addEventListener('pointerup', () => { pointerHeld = false; });
 
 // Deterministic screenshot staging (?shot=title|play|end&seed=1):
 // real game code, pre-flown to a representative moment.
@@ -251,7 +331,8 @@ function stageShot() {
       { kind: 'mine', x: 600, y: 420, baseY: 330, hp: 2, maxHp: 2, r: 36, w: 88, vx: 55, t: 2, flash: 0, dead: false },
       { kind: 'cloud', x: 470, y: 400, baseY: 400, hp: 2, maxHp: 3, r: 46, w: 112, vx: 70, t: 3, flash: 0.1, dead: false },
     ];
-    game.boss = { kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 17, maxHp: 28,
+    game.touchSeen = true; // cover shot shows the thumb buttons
+    game.boss = { kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 64, maxHp: 110,
       score: 800, x: 765, y: 245, t: 2, atkIn: 9, flash: 0, r: 92 };
     game.bullets = [0, 1, 2, 3].map((i) => ({ x: 345 + i * 88, y: 230 - i * 4, vx: 740, vy: 0 }));
     game.shots = [{ x: 620, y: 200, vx: -255, vy: 30 }, { x: 560, y: 300, vx: -255, vy: -20 }];
@@ -296,6 +377,7 @@ function stageShot() {
     game.bestCombo = 8;
     game.score = 640;
     game.fuel = 46;
+    prevBest = 900; // staged record this run beats -> NEW BEST shows
     step(game, { climb: true, throttle: 0 }, 0.2);
     saveBest();
   }
@@ -308,12 +390,14 @@ function frame(now) {
   last = now;
   if (!shot) {
     if (game.paused) {
+      pollGamepad(); // Start button must be able to resume
       setEngine(false, 0);
       render(ctx, game, STRINGS[lang], best);
       requestAnimationFrame(frame);
       return;
     }
-    pollKeys();
+    pollInput();
+    setBgm(game.boss ? 'boss' : 'normal'); // boss fight = hotter loop
     const before = game.mode;
     step(game, input, dt);
     input.bomb = false; // edge-triggered
@@ -351,4 +435,8 @@ window.__skyShark = () => ({
   bossHp: game.boss ? game.boss.hp : null, clearT: game.clearT,
   bombs: game.bombs, chain: game.chain, grazes: game.grazes, diff: game.diff,
   continues: game.continues, respawnT: game.respawnT, paused: game.paused,
+  climb: input.climb, fire: input.fire, throttle: input.throttle,
+  pointers: [...activePointers.entries()],
+  touchSeen: Boolean(game.touchSeen), newBest: Boolean(game.newBest),
+  bgm: bgmState(), padSeen,
 });

@@ -447,17 +447,35 @@ function paintBoss(ctx, g) {
   if (!g.boss) return;
   const boss = g.boss;
   paintMonster(ctx, boss.kind, boss.x, boss.y, 252, boss.t, boss.flash);
-  // Gold weak-point core, pulsing to invite aimed fire (double dmg).
-  ringStroke(
-    ctx,
-    boss.x - 34,
-    boss.y,
-    30 + Math.sin(g.t * 8) * 4,
-    PAL.accent,
-    4,
-    0.65 + Math.sin(g.t * 8) * 0.3,
-    true,
-  );
+  // Weak-point core (double damage): external reviewers could not
+  // find the ×2 spot, so it now shouts — a breathing gold glow, two
+  // counter-pulsing rings (gold outside, magenta inside, matching
+  // the enemy-bullet danger colour), a hot centre dot and a ×2 tag.
+  const cx = boss.x - 34;
+  const pulse = Math.sin(g.t * 8);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(cx, boss.y, 2, cx, boss.y, 52);
+  glow.addColorStop(0, 'rgba(255,209,102,' + (0.55 + pulse * 0.2) + ')');
+  glow.addColorStop(1, 'rgba(255,209,102,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, boss.y, 52, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  ringStroke(ctx, cx, boss.y, 34 + pulse * 5, PAL.accent, 5, 0.95, false);
+  ringStroke(ctx, cx, boss.y, 24 - pulse * 4, '#FF2E88', 4, 0.95, false);
+  ctx.save();
+  ctx.fillStyle = PAL.ink;
+  ctx.beginPath();
+  ctx.arc(cx, boss.y, 9, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = PAL.accent;
+  ctx.beginPath();
+  ctx.arc(cx, boss.y, 6 + pulse * 1.5, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  centred(ctx, '×2', cx, boss.y - 48, 17, PAL.accent);
 }
 
 function paintProjectiles(ctx, g) {
@@ -478,18 +496,35 @@ function paintProjectiles(ctx, g) {
     ctx.lineTo(shot.x + 4, shot.y);
     ctx.stroke();
   }
-  // Enemy orbs: radial falloff, cream heart to transparent red rim.
-  for (const orb of g.shots) {
-    const glow = ctx.createRadialGradient(orb.x, orb.y, 1, orb.x, orb.y, 13);
-    glow.addColorStop(0, PAL.cream);
-    glow.addColorStop(0.45, PAL.hero);
-    glow.addColorStop(1, 'rgba(230,57,70,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(orb.x, orb.y, 13, 0, TAU);
-    ctx.fill();
-  }
   ctx.restore();
+  // Enemy orbs (review fix): the old cream-to-red additive glow
+  // vanished against white clouds. Now a hard dark ink outline, a
+  // saturated magenta core that appears nowhere in the scenery, and
+  // a white-hot centre — readable on sky, cloud and island alike.
+  for (const orb of g.shots) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#FF2E88';
+    ctx.beginPath();
+    ctx.arc(orb.x, orb.y, 14, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.fillStyle = PAL.ink;
+    ctx.beginPath();
+    ctx.arc(orb.x, orb.y, 10.5, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#FF2E88';
+    ctx.beginPath();
+    ctx.arc(orb.x, orb.y, 7.5, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = WHITE;
+    ctx.beginPath();
+    ctx.arc(orb.x, orb.y, 3, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
 
   if (g.muzzle > 0) {
     // Eight-point muzzle star at the nose, rotating as it shows.
@@ -589,8 +624,14 @@ function roundButton(ctx, rect, radius, fill, alpha, caption, captionSize, rimAl
 }
 
 function paintTouchButtons(ctx, g) {
-  roundButton(ctx, BUTTONS.fire, 42, PAL.scarf, 0.78, 'FIRE', 21, 0.9);
-  roundButton(ctx, BUTTONS.bomb, 30, PAL.ground, g.bombs > 0 ? 0.8 : 0.35, 'BOMB', 14);
+  // FIRE/BOMB thumb buttons appear only after the first real touch
+  // pointer (main.js sets g.touchSeen): desktop mouse/keyboard
+  // players get an uncluttered screen, phones get their buttons the
+  // moment a finger lands. The pause button stays for everyone.
+  if (g.touchSeen) {
+    roundButton(ctx, BUTTONS.fire, 42, PAL.scarf, 0.78, 'FIRE', 21, 0.9);
+    roundButton(ctx, BUTTONS.bomb, 30, PAL.ground, g.bombs > 0 ? 0.8 : 0.35, 'BOMB', 14);
+  }
   // Pause button under the HUD strip, reachable by thumb or mouse.
   const p = BUTTONS.pause;
   ctx.save();
@@ -605,12 +646,19 @@ function paintTouchButtons(ctx, g) {
 function paintBossBar(ctx, g) {
   if (!g.boss) return;
   const boss = g.boss;
-  centred(ctx, '⚠ ' + boss.name + ' ⚠', 480, 112, 21, PAL.scarf);
-  box(ctx, 278, 126, 404, 16, PAL.ink);
+  // Name sits on its own dark pill clear above the bar (review fix:
+  // the name used to overlap the HP bar's top edge). Layout band:
+  // HUD strip ends 66, pill 76–100, bar 106–122, nothing collides.
+  ctx.save();
+  ctx.globalAlpha = 0.78;
+  box(ctx, 330, 76, 300, 24, PAL.ground);
+  ctx.restore();
+  centred(ctx, '⚠ ' + boss.name + ' ⚠', 480, 89, 19, PAL.cream);
+  box(ctx, 278, 106, 404, 16, PAL.ink);
   const fill = 398 * Math.max(0, boss.hp) / boss.maxHp;
   // Bar turns red for the second half of the fight.
-  box(ctx, 281, 129, fill, 10, boss.hp <= boss.maxHp / 2 ? PAL.scarf : PAL.hero);
-  for (let i = 1; i < 10; i++) box(ctx, 278 + i * 40, 126, 3, 16, PAL.ground);
+  box(ctx, 281, 109, fill, 10, boss.hp <= boss.maxHp / 2 ? PAL.scarf : PAL.hero);
+  for (let i = 1; i < 10; i++) box(ctx, 278 + i * 40, 106, 3, 16, PAL.ground);
 }
 
 function paintHud(ctx, g, L) {
@@ -718,18 +766,27 @@ function paintTitle(ctx, g, L, best) {
   const art = sprites.get('title-bg');
   if (loaded(art)) ctx.drawImage(art, 0, 0, VIEW.w, VIEW.h);
 
-  plate(ctx, 206, 30, 548, 362, 0.84);
-  centred(ctx, 'SKY SHARK', 480, 96, 58, PAL.accent);
-  centred(ctx, L.subtitle, 480, 138, 19, PAL.cream);
-  drawPlane(ctx, 480, 208, -0.06, g.t, false, 1.12);
+  // Review fix: the six briefing lines used to crowd each other and
+  // the plane sprite. Now the plane is smaller/higher, the lines sit
+  // on their own inner panel with even 18px leading, and the whole
+  // stack clears the difficulty tabs (354) with room to spare.
+  plate(ctx, 196, 24, 568, 372, 0.86);
+  centred(ctx, 'SKY SHARK', 480, 78, 54, PAL.accent);
+  centred(ctx, L.subtitle, 480, 116, 18, PAL.cream);
+  drawPlane(ctx, 480, 172, -0.06, g.t, false, 0.92);
 
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  box(ctx, 236, 222, 488, 122, PAL.ink);
+  ctx.restore();
+  box(ctx, 236, 222, 488, 3, PAL.mid);
   const briefing = [
-    [L.how1, 264, 16, PAL.skyLight],
-    [L.how2, 283, 15, PAL.accent],
-    [L.how3, 300, 14, PAL.skyLight],
-    [L.how4, 315, 13, PAL.accent],
-    [L.how5, 329, 12, PAL.skyLight],
-    [L.how6, 342, 12, PAL.accent],
+    [L.how1, 238, 15, PAL.skyLight],
+    [L.how2, 256, 15, PAL.accent],
+    [L.how3, 274, 14, PAL.skyLight],
+    [L.how4, 292, 13, PAL.accent],
+    [L.how5, 310, 13, PAL.skyLight],
+    [L.how6, 328, 13, PAL.accent],
   ];
   for (const [line, y, size, colour] of briefing) centred(ctx, line, 480, y, size, colour);
 
@@ -760,9 +817,15 @@ function paintResults(ctx, g, L, best) {
     ctx.restore();
   }
 
-  plate(ctx, 248, 92, 464, 292, 0.88);
-  centred(ctx, L.win, 480, 140, 42, PAL.accent);
-  centred(ctx, L.reasons[g.endReason] || '', 480, 178, 17, PAL.cream);
+  plate(ctx, 248, 84, 464, 308, 0.88);
+  centred(ctx, L.win, 480, 128, 42, PAL.accent);
+  centred(ctx, L.reasons[g.endReason] || '', 480, 164, 17, PAL.cream);
+  // NEW BEST marker (review fix): main.js sets g.newBest when this
+  // run beat the stored record; it throbs so the moment lands.
+  if (g.newBest) {
+    const size = 23 + Math.sin(g.t * 7) * 2;
+    centred(ctx, '★ ' + (L.newBest || 'NEW BEST!') + ' ★', 480, 192, size, PAL.accent);
+  }
 
   const tier = missionTier(g);
   const medalLine = tier
@@ -771,13 +834,15 @@ function paintResults(ctx, g, L, best) {
   const rows = [
     L.score + '  ' + g.score,
     '★ ' + g.ringsGot + '   ' + L.bestCombo + ' x' + g.bestCombo,
-    L.dist + '  ' + Math.floor(g.distance) + ' / ' + GOAL_M + ' M   ' +
-      L.continues + ' ×' + g.continues,
+    // Goal actually reached (2500/2500) + levels, not 2420/2500.
+    // Kept compact so the row stays inside the results plate.
+    L.dist + ' ' + Math.min(GOAL_M, Math.floor(g.distance)) + '/' + GOAL_M + 'M · LV ' +
+      g.bossesDown + '/3 · ' + L.continues + ' ×' + g.continues,
     medalLine,
     L.best + '  ' + best,
   ];
   rows.forEach((row, i) => {
-    centred(ctx, row, 480, 218 + i * 31, 20, i === 3 ? PAL.accent : PAL.skyLight);
+    centred(ctx, row, 480, 228 + i * 31, 19, i === 3 ? PAL.accent : PAL.skyLight);
   });
 
   paintBigButton(ctx, BUTTONS.again, L.again, g.t);
@@ -888,7 +953,16 @@ export function render(ctx, g, L, best) {
 
   paintWarning(ctx, g, L);
   if (g.bannerT > 0 && g.mode === 'play' && g.clearT <= 0) {
-    centred(ctx, g.banner, 480, 168, 44, PAL.accent);
+    // LEVEL / RESPAWN / POWER UP banner (review fix): it used to sit
+    // at y168 across the HUD status column and boss bar. It now rides
+    // on a dark pill just above the journey progress bar, clear of
+    // every HUD element and of the boss name/HP band.
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    box(ctx, 290, 446, 380, 48, PAL.ground);
+    ctx.restore();
+    box(ctx, 290, 446, 380, 4, PAL.accent);
+    centred(ctx, g.banner, 480, 471, 34, PAL.accent);
   }
   paintMissionComplete(ctx, g, L);
   paintPause(ctx, g, L);

@@ -23,15 +23,24 @@ each ending in a boss fight, threading golden star rings for fuel.
 | 暫停 Pause | **P** / **Esc**（選單：繼續／重玩本關／回標題，暫停時靜音） |
 | 難度 Difficulty | 標題畫面點選或 **1 / 2 / 3**（簡單／普通／困難） |
 | 語言 Language | **L** 或右下角「中文 / EN」鈕 |
-| 靜音 Mute | **M** |
+| 靜音 Mute | **M**（音樂＋音效一起靜音） |
+| 搖桿 Gamepad | 左搖桿／十字鍵上升＋油門、**A/X** 射擊、**B/Y** 炸彈、**Start** 暫停 |
 
 ### 手機版 Mobile
 
 - **按住畫面**上升、**放開**下降（hold screen to climb, release to fall）
-- 按住右下角紅色 **FIRE** 鈕射擊（hold the red FIRE button to shoot）
+- 按住右下角紅色 **FIRE** 鈕射擊（hold the red FIRE button to shoot）；
+  雙指同時操作沒問題——放開一指不會取消另一指的上升／射擊
+  （true multi-touch: each finger is tracked separately）
+- FIRE/BOMB 鈕在第一次觸控後才出現，桌機滑鼠不會看到（touch buttons
+  appear after the first touch only）
 - 點 **BOMB** 鈕放全屏炸彈；標題畫面點選難度（tap BOMB; tap difficulty on title）
 - 點右上 **⏸** 鈕暫停，選單可繼續／重玩本關／回標題（tap ⏸ to pause; resume / restart level / title）
+- 直式拿手機會提示旋轉橫向（portrait phones get a rotate hint）
 - 右下角「中文 / EN」鈕切換語言（corner button toggles language）
+- 程序生成 chiptune BGM（主旋律＋貝斯＋hi-hat），BOSS 戰自動切換
+  更快更密的戰鬥曲；切到背景自動暫停＋靜音（procedural BGM with a
+  hotter boss loop; hiding the tab auto-pauses and mutes）
 
 ### 目標與規則 Goal & rules
 
@@ -69,9 +78,12 @@ lighthouse / waterfall isles, dark foreground silhouettes.
 
 `node tools/validate.mjs` flies a shooting autopilot (aims at foes
 and boss cores, dodges shots) through 200 seeded sorties: it clears
-all 3 bosses and wins 200/200, averaging 14.9 rings and 31.1 kills
-(respawn version, 1 continue across 200 sorties, 0 level regressions).
-A sortie lasts about 75 seconds.
+all 3 bosses and wins 200/200, averaging 18.6 rings and 41.6 kills
+(review-fix version: tougher bosses with phase-2 ring-bursts on
+bosses 2–3, 22 continues across 200 sorties, 0 level regressions).
+Boss HP was retuned by measurement: a maxed shotLv3 now needs
+about 5.5 s / 6.9 s / 7.6 s per boss instead of melting them in
+1–3 s. A sortie lasts about 90 seconds.
 
 Screenshots in `screenshots/` are real headless-Chromium renders
 (gameplay / title / home), staged deterministically with `?shot=`

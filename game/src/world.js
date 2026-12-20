@@ -31,10 +31,18 @@ export const FOES = {
   cloud: { hp: 3, score: 70,  w: 112, r: 46, vx: 70 },
   whale: { hp: 6, score: 150, w: 156, r: 58, vx: 38 },
 };
+// Boss HP tuned by measurement (external-review fix): at the old
+// 20/28/38 HP a shotLv3 player melted bosses in ~1–3 s, before
+// their phase-2 patterns ever mattered. 92/128/168 reached the
+// 8–12 s target but dropped the 200-seed validator to 170 wins, so
+// HP settled at 78/110/146 with slightly slower boss fire:
+// measured shotLv3 TTK ~5.5 s / ~6.9 s / ~7.6 s (boss 1 gentlest),
+// bosses live long enough to show phase 2, and the 200-seed
+// validator still wins 200/200. Numbers are in the README.
 export const BOSSES = [
-  { at: 780,  kind: 'boss-cloud', name: 'STORM KING',    hp: 20, score: 500 },
-  { at: 1680, kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 28, score: 800 },
-  { at: 2420, kind: 'boss-imp',   name: 'IMP MECH',      hp: 38, score: 1200 },
+  { at: 780,  kind: 'boss-cloud', name: 'STORM KING',    hp: 78,  score: 500 },
+  { at: 1680, kind: 'boss-whale', name: 'CAPTAIN WHALE', hp: 110, score: 800 },
+  { at: 2420, kind: 'boss-imp',   name: 'IMP MECH',      hp: 146, score: 1200 },
 ];
 
 export function makeRng(seed) {
@@ -49,7 +57,7 @@ export function makeRng(seed) {
 
 export const DIFFS = {
   easy:   { hp: 0.7,  bossHp: 0.75, shotV: 165, spread: -1, score: 0.8 },
-  normal: { hp: 1,    bossHp: 1,    shotV: 192, spread: 0,  score: 1 },
+  normal: { hp: 1,    bossHp: 1,    shotV: 178, spread: 0,  score: 1 },
   hard:   { hp: 1.4,  bossHp: 1.35, shotV: 222, spread: 2,  score: 1.5 },
 };
 export function createGame(seed = 1, diff = 'normal') {
@@ -233,6 +241,11 @@ export function toTitle(g) {
 function endRun(g, mode, reason) {
   g.mode = mode;
   g.endReason = reason;
+  // The final boss gate sits at 2420 m and distance pauses during
+  // the fight, so a win used to report "2420 / 2500 M" — as if the
+  // shark fell short. Beating IMP MECH IS reaching home: the win
+  // screen (and HUD) now show the goal actually reached, 2500/2500.
+  if (mode === 'win') g.distance = Math.max(g.distance, GOAL_M);
   g.score += Math.round(g.fuel) * 2 + g.hull * 150;
   burst(g, g.plane.x + 60, g.plane.y, '#FFD166', 40, 220);
   g.events.push(mode);
@@ -288,15 +301,33 @@ function stepBoss(g, dt) {
   b.y = 265 + Math.sin(b.t * (phase2 ? 1.5 : 0.95)) * 118;
   b.atkIn -= dt;
   if (b.atkIn <= 0) {
-    b.atkIn = phase2 ? 1.9 : 2.6;
-    const n = Math.max(2, (phase2 ? 5 : 3) + DIFFS[g.diff].spread);
+    b.atkIn = phase2 ? 2.3 : 2.7;
+    b.atkCount = (b.atkCount || 0) + 1;
     const base = Math.atan2(g.plane.y - b.y, g.plane.x - b.x);
-    for (let i = 0; i < n; i++) {
-      const a = base + (i - (n - 1) / 2) * 0.21;
-      const v = DIFFS[g.diff].shotV;
-      g.shots.push({ x: b.x - 70, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, grazed: false });
+    // Boss 2/3 phase 2 alternates the aimed fan with a radial
+    // ring-burst (external-review variety fix). The ring leaves a
+    // deliberate gap on the player's bearing, so it reads as a
+    // dodge-through-the-gap pattern, not an unavoidable wall.
+    const ringBurst = phase2 && b.kind !== 'boss-cloud' && b.atkCount % 2 === 0;
+    if (ringBurst) {
+      const spokes = b.kind === 'boss-imp' ? 14 : 12;
+      const v = b.kind === 'boss-imp' ? 128 : 116;
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * Math.PI * 2 + b.t * 0.35;
+        let gap = Math.abs(((a - base) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+        if (gap < 0.55) continue; // the fair gap, aimed at the player
+        g.shots.push({ x: b.x - 34, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, grazed: false });
+      }
+      g.events.push('bossring');
+    } else {
+      const n = Math.max(2, (phase2 ? 5 : 3) + DIFFS[g.diff].spread);
+      for (let i = 0; i < n; i++) {
+        const a = base + (i - (n - 1) / 2) * 0.21;
+        const v = DIFFS[g.diff].shotV;
+        g.shots.push({ x: b.x - 70, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, grazed: false });
+      }
+      g.events.push('bossshot');
     }
-    g.events.push('bossshot');
     if (b.kind === 'boss-whale' && g.foes.length < 3) { // summon minions
       addFoe(g, 'imp', b.x - 40, b.y - 120);
       addFoe(g, 'imp', b.x - 40, b.y + 120);
@@ -340,7 +371,7 @@ export function step(g, input, dt) {
     }
     g.foes = g.foes.filter((f) => !f.dead);
     if (g.boss) {
-      g.boss.hp -= 6; g.boss.flash = 0.15;
+      g.boss.hp -= 14; g.boss.flash = 0.15; // scaled with boss HP retune
       burst(g, g.boss.x, g.boss.y, '#FFD166', 30, 240);
       if (g.boss.hp <= 0) bossDown(g);
     }
