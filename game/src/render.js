@@ -22,6 +22,8 @@ import {
   GOAL_M,
   MISSIONS,
   BOSSES,
+  WARN_Y,
+  FALL_Y,
   instruments,
   missionTier,
 } from './world.js';
@@ -74,6 +76,11 @@ export const BUTTONS = {
   resume: { x: 360, y: 238, w: 240, h: 52 },
   restart: { x: 360, y: 304, w: 240, h: 52 },
   toTitle: { x: 360, y: 370, w: 240, h: 52 },
+  // GAME OVER menu: Continue first (the forgiving choice), then
+  // Restart Level, then Title. Continue greys out at 0 left.
+  overContinue: { x: 340, y: 292, w: 280, h: 52 },
+  overRestart: { x: 340, y: 356, w: 280, h: 52 },
+  overTitle: { x: 340, y: 420, w: 280, h: 52 },
 };
 
 /* ------------------------------------------------------------------ */
@@ -361,6 +368,47 @@ function paintSpeedStreaks(ctx, g) {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+// Bottom warning zone (fall design): a translucent red band over
+// the cloud sea with scrolling chevrons, always visible in play so
+// the fall line is never a surprise. It pulses harder and labels
+// itself once the plane sinks into it — the last cue before the
+// -1 hull bounce at FALL_Y.
+function paintWarningZone(ctx, g) {
+  if (g.mode !== 'play') return;
+  const danger = g.plane.y > WARN_Y - 46;
+  const pulse = 0.5 + Math.sin(g.t * (danger ? 11 : 4)) * 0.5;
+  ctx.save();
+  const grad = ctx.createLinearGradient(0, WARN_Y, 0, VIEW.h);
+  grad.addColorStop(0, 'rgba(230,57,70,0)');
+  grad.addColorStop(1, 'rgba(230,57,70,' + (danger ? 0.46 + pulse * 0.24 : 0.27) + ')');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, WARN_Y, VIEW.w, VIEW.h - WARN_Y);
+  // Dashed fall line at the exact hull-loss height.
+  ctx.globalAlpha = danger ? 0.7 + pulse * 0.3 : 0.55;
+  for (let x = 0; x < VIEW.w; x += 36) box(ctx, x, FALL_Y + 20, 20, 4, PAL.scarf);
+  // Chevrons pointing up: climb, climb.
+  ctx.globalAlpha = danger ? 0.6 + pulse * 0.4 : 0.5;
+  ctx.fillStyle = PAL.accent;
+  const shift = (g.distance * 20) % 72;
+  for (let x = -72; x < VIEW.w + 72; x += 72) {
+    const cx = x - shift + 36;
+    ctx.beginPath();
+    ctx.moveTo(cx - 15, WARN_Y + 34);
+    ctx.lineTo(cx, WARN_Y + 16);
+    ctx.lineTo(cx + 15, WARN_Y + 34);
+    ctx.lineTo(cx + 15, WARN_Y + 44);
+    ctx.lineTo(cx, WARN_Y + 26);
+    ctx.lineTo(cx - 15, WARN_Y + 44);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  if (danger) {
+    centred(ctx, '⚠ CLOUD SEA ⚠', 480, WARN_Y - 16, 17,
+      Math.floor(g.t * 6) % 2 ? PAL.accent : WHITE);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -745,9 +793,10 @@ function paintHud(ctx, g, L) {
     box(ctx, 52, 168, 80 * Math.max(0, g.chainT / 3.6), 4, PAL.accent);
   }
   if (g.grazes > 0) centred(ctx, 'GRAZE ' + g.grazes, 92, 188, 13, PAL.skyLight);
-  // Unlimited continues, counted: respawn stays on the same level.
-  centred(ctx, L.continues + ' ×' + g.continues, 92, 210, 13,
-    g.respawnT > 0 ? PAL.accent : PAL.skyLight);
+  // Continues left this level (3 per level): the number that
+  // decides whether the GAME OVER menu still offers Continue.
+  centred(ctx, L.continues + ' ×' + g.continuesLeft, 92, 210, 13,
+    g.continueT > 0 ? PAL.accent : g.continuesLeft > 0 ? PAL.skyLight : PAL.scarf);
 
   paintBossBar(ctx, g);
   paintTouchButtons(ctx, g);
@@ -778,13 +827,14 @@ function paintHud(ctx, g, L) {
 
 // Coral call-to-action: drop shadow, lit top edge, dark base edge,
 // and a two-pixel idle bounce so it begs to be pressed.
-function paintBigButton(ctx, rect, caption, t) {
-  const bounce = Math.sin(t * 5) * 2;
+function paintBigButton(ctx, rect, caption, t, disabled = false) {
+  const bounce = disabled ? 0 : Math.sin(t * 5) * 2;
   box(ctx, rect.x + 4, rect.y + bounce + 6, rect.w, rect.h, 'rgba(18,48,63,0.55)');
-  box(ctx, rect.x, rect.y + bounce, rect.w, rect.h, PAL.hero);
-  box(ctx, rect.x, rect.y + bounce, rect.w, 8, PAL.heroLight);
-  box(ctx, rect.x, rect.y + rect.h - 8 + bounce, rect.w, 8, PAL.heroDark);
-  centred(ctx, caption, rect.x + rect.w / 2, rect.y + rect.h / 2 + bounce, 27, WHITE);
+  box(ctx, rect.x, rect.y + bounce, rect.w, rect.h, disabled ? PAL.midDark : PAL.hero);
+  box(ctx, rect.x, rect.y + bounce, rect.w, 8, disabled ? PAL.mid : PAL.heroLight);
+  box(ctx, rect.x, rect.y + rect.h - 8 + bounce, rect.w, 8, disabled ? PAL.ink : PAL.heroDark);
+  centred(ctx, caption, rect.x + rect.w / 2, rect.y + rect.h / 2 + bounce, 25,
+    disabled ? 'rgba(255,246,229,0.45)' : WHITE);
 }
 
 function paintTitle(ctx, g, L, best) {
@@ -835,7 +885,6 @@ function paintTitle(ctx, g, L, best) {
 }
 
 function paintResults(ctx, g, L, best) {
-  const won = true; // win only: downed planes respawn, never crash out
   const art = sprites.get('title-bg');
   if (loaded(art)) {
     ctx.save();
@@ -878,6 +927,35 @@ function paintResults(ctx, g, L, best) {
   });
 
   paintBigButton(ctx, BUTTONS.again, L.again, g.t);
+}
+
+// GAME OVER menu (fall/death design): the frozen scene dims
+// behind a plate naming the cause, the level reached and the
+// score, then the three choices — Continue at this level's
+// checkpoint (shows continues left, greyed out when exhausted),
+// Restart Level, Title. Dying on level 2 keeps level 2 in every
+// branch; nothing here can send the player back to level 1.
+function paintGameOver(ctx, g, L, best) {
+  ctx.save();
+  ctx.globalAlpha = 0.58;
+  box(ctx, 0, 0, VIEW.w, VIEW.h, PAL.ink);
+  ctx.restore();
+  plate(ctx, 248, 48, 464, 452, 0.94);
+  centred(ctx, 'GAME OVER', 480, 102, 50, PAL.scarf);
+  centred(ctx, L.reasons[g.endReason] || L.reasons.shot, 480, 142, 16, PAL.cream);
+  centred(ctx,
+    'LEVEL ' + g.level + ' · ' + L.score + ' ' + g.score + ' · ' + L.kills + ' ' + g.kills,
+    480, 178, 19, PAL.skyLight);
+  centred(ctx, '★ ' + g.ringsGot + '   ' + L.best + ' ' + Math.max(best, g.score),
+    480, 208, 17, PAL.skyLight);
+  const left = g.continuesLeft;
+  centred(ctx, left > 0 ? L.continuesLeft(left) : L.noContinues, 480, 244, 17,
+    left > 0 ? PAL.accent : PAL.scarf);
+  paintBigButton(ctx, BUTTONS.overContinue,
+    left > 0 ? L.continueBtn + ' ×' + left : L.continueBtn + ' ×0',
+    g.t, left <= 0);
+  paintBigButton(ctx, BUTTONS.overRestart, L.restartLevel, 0);
+  paintBigButton(ctx, BUTTONS.overTitle, L.toTitle, 0);
 }
 
 // Boss entrance (retest upgrade): the sky darkens and the boss
@@ -989,11 +1067,13 @@ export function render(ctx, g, L, best) {
   for (const bird of g.birds) paintBird(ctx, bird);
   paintCombat(ctx, g);
   paintParticles(ctx, g);
-  if (g.mode !== 'title') {
+  if (g.mode !== 'title' && g.mode !== 'over') {
+    // Invincibility (fall bounce included) flashes the plane.
     drawPlane(ctx, g.plane.x, g.plane.y, g.plane.pitch, g.t, g.invuln > 0);
   }
   paintSpeedStreaks(ctx, g);
   paintForeground(ctx, g);
+  paintWarningZone(ctx, g);
   // Weak-point core above particles/streaks/foreground (retest):
   // the ×2 target must never hide under its own hit sparks.
   paintBossCore(ctx, g);
@@ -1010,6 +1090,7 @@ export function render(ctx, g, L, best) {
   if (g.mode === 'play') paintHud(ctx, g, L);
   if (g.mode === 'title') paintTitle(ctx, g, L, best);
   if (g.mode === 'win') paintResults(ctx, g, L, best);
+  if (g.mode === 'over') paintGameOver(ctx, g, L, best);
 
   paintWarning(ctx, g, L);
   if (g.bannerT > 0 && g.mode === 'play' && g.clearT <= 0) {

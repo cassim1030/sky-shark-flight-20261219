@@ -1,14 +1,16 @@
 // main.js — SKY SHARK boot, input, loop, storage, screenshot modes.
 // Hold mouse/touch/W/↑ to climb, SPACE/J/FIRE to shoot, ←/→ throttle.
 // P/Esc or the on-screen button pauses (resume / restart level /
-// title). M mute, L language. Best score persists sandbox-safely.
+// title). Falling into the cloud sea costs 1 hull and bounces the
+// plane back up; hull zero is GAME OVER with Continue (3 per
+// level) / Restart Level / Title. M mute, L language.
 // External-review fixes in this file: per-pointerId multi-touch
 // tracking (releasing one finger never clears another finger's
 // climb/fire), gamepad support, pause that keeps held keys held,
 // tab-hide auto-pause+mute, touch buttons only after a real touch,
 // and a NEW BEST flag for the win screen.
 
-import { createGame, startRun, step, restartLevel, toTitle } from './world.js';
+import { createGame, startRun, step, restartLevel, continueRun, toTitle } from './world.js';
 import { render, BUTTONS } from './render.js';
 import { ensureAudio, setEngine, setPauseMute, setBgm, bgmState, sfx, toggleMute } from './audio.js';
 
@@ -19,11 +21,14 @@ const STRINGS = {
     how2: 'SPACE / J / FIRE button — SHOOT the monsters!',
     how3: '← → throttle · rings = fuel · P capsule = stronger shot',
     how4: 'X / BOMB = smart bomb · graze bullets = chain score!',
-    how5: 'Downed? Respawn at this level — never back to level 1!',
-    how6: 'P / Esc / ⏸ = pause · gamepad supported · M = music/sound',
+    how5: 'Fall = -1 hull + bounce up · 0 hull = GAME OVER',
+    how6: 'P / Esc = pause · 3 continues per level · gamepad · M = sound',
     paused: 'PAUSED', resume: '▶ RESUME',
     restartLevel: '↻ RESTART LEVEL', toTitle: '⌂ TITLE',
-    continues: 'CONTINUES',
+    continues: 'CONTINUE',
+    continueBtn: '▶ CONTINUE',
+    continuesLeft: (n) => 'Continues left this level: ' + n + ' (checkpoint, -300 pts)',
+    noContinues: 'No continues left this level!',
     diffEasy: 'EASY', diffNormal: 'NORMAL', diffHard: 'HARD',
     mission: '3 LEVELS · boss at each end · ★5 bronze ★12 silver ★20 gold',
     warnSub: 'A BOSS IS APPROACHING', kills: 'KILLS',
@@ -36,6 +41,13 @@ const STRINGS = {
     win: '🏠 HOME!',
     reasons: {
       lighthouse: 'You lit the way home before sunset.',
+      cloudsea: 'The cloud sea claimed the little shark.',
+      fuel: 'Out of fuel over the cloud sea.',
+      shot: 'Shot down over the cloud isles.',
+      foe: 'A sky monster got the little shark.',
+      island: 'Crashed into a sky-castle isle.',
+      bird: 'A bird strike brought the plane down.',
+      boss: 'The boss swatted the little shark down.',
     },
     bestCombo: 'best combo', medal: 'MEDAL', noMedal: 'No medal — chase the rings!',
     tiers: { bronze: '🥉 BRONZE', silver: '🥈 SILVER', gold: '🥇 GOLD' },
@@ -47,11 +59,14 @@ const STRINGS = {
     how2: '空格 / J / FIRE 鈕 — 射擊怪物！',
     how3: '← → 油門 · 星環補油 · P 膠囊強化火力',
     how4: 'X / BOMB 鈕 = 全屏炸彈 · 擦彈 = 連鎖分！',
-    how5: '被擊落在本關檢查點重生，不會回第一關！',
-    how6: 'P / Esc / ⏸ = 暫停 · 支援搖桿 · M = 音樂/音效',
+    how5: '掉入雲海 -1 機身並彈回 · 歸零 GAME OVER',
+    how6: 'P / Esc = 暫停 · 每關 3 次續關 · 支援搖桿 · M = 音效',
     paused: '已暫停', resume: '▶ 繼續',
     restartLevel: '↻ 重玩本關', toTitle: '⌂ 回標題',
     continues: '續關',
+    continueBtn: '▶ 續關',
+    continuesLeft: (n) => '本關剩餘續關 ' + n + ' 次（檢查點，扣 300 分）',
+    noContinues: '本關續關已用完！',
     diffEasy: '簡單', diffNormal: '普通', diffHard: '困難',
     mission: '共 3 關 · 每關尾 BOSS · ★5 銅 ★12 銀 ★20 金',
     warnSub: 'BOSS 接近中', kills: '擊墜',
@@ -64,6 +79,13 @@ const STRINGS = {
     win: '🏠 到家了！',
     reasons: {
       lighthouse: '趕在夕陽前點亮了回家的路。',
+      cloudsea: '小鯊魚掉進雲海了。',
+      fuel: '燃油耗盡，迫降雲海。',
+      shot: '在雲海浮島上空被擊落。',
+      foe: '被天空怪物擊落了。',
+      island: '撞上天空之城浮島。',
+      bird: '鳥擊迫降。',
+      boss: '被 BOSS 拍下來了。',
     },
     bestCombo: '最高連擊', medal: '獎牌', noMedal: '還沒獎牌 — 追星環吧！',
     tiers: { bronze: '🥉 銅牌', silver: '🥈 銀牌', gold: '🥇 金牌' },
@@ -140,6 +162,28 @@ function setPaused(on) {
   if (!game.paused) sfx('click');
 }
 
+// GAME OVER menu actions, shared by touch / keyboard / gamepad.
+// A short input lockout after death keeps a held FIRE button or a
+// panic tap from choosing before the menu is even read.
+const overReady = () => game.mode === 'over' && game.resultsT > 0.6;
+function doContinue() {
+  if (!overReady() || game.continuesLeft <= 0) return;
+  setPauseMute(false);
+  if (continueRun(game)) sfx('power');
+}
+function doRestartFromOver() {
+  if (!overReady()) return;
+  setPauseMute(false);
+  restartLevel(game, true); // fresh continues for the replay
+  sfx('start');
+}
+function doTitleFromOver() {
+  if (!overReady()) return;
+  setPauseMute(false);
+  toTitle(game);
+  sfx('click');
+}
+
 function inButton(b, x, y) {
   return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 }
@@ -189,6 +233,13 @@ canvas.addEventListener('pointerdown', (event) => {
   }
   if (game.mode === 'title' && inButton(BUTTONS.start, x, y)) { ui(); begin(); return; }
   if (game.mode === 'win' && inButton(BUTTONS.again, x, y)) { ui(); begin(); return; }
+  if (game.mode === 'over') {
+    ui();
+    if (inButton(BUTTONS.overContinue, x, y)) doContinue();
+    else if (inButton(BUTTONS.overRestart, x, y)) doRestartFromOver();
+    else if (inButton(BUTTONS.overTitle, x, y)) doTitleFromOver();
+    return;
+  }
   if (game.paused) {
     ui();
     if (inButton(BUTTONS.resume, x, y)) setPaused(false);
@@ -226,6 +277,20 @@ window.addEventListener('keydown', (event) => {
     else if (event.code === 'KeyT') { setPauseMute(false); toTitle(game); sfx('click'); }
     return;
   }
+  if (game.mode === 'over') {
+    // Enter/Space = Continue while any remain, else Restart Level;
+    // C / R / T pick directly. Never falls through to begin(),
+    // which would restart the whole run at level 1.
+    if (!event.repeat) {
+      if (event.code === 'KeyC') doContinue();
+      else if (event.code === 'KeyR') doRestartFromOver();
+      else if (event.code === 'KeyT') doTitleFromOver();
+      else if (event.code === 'Enter' || event.code === 'Space') {
+        if (game.continuesLeft > 0) doContinue(); else doRestartFromOver();
+      }
+    }
+    return;
+  }
   keys.add(event.code);
   if (event.code === 'KeyM') toggleMute();
   if ((event.code === 'KeyX' || event.code === 'KeyK') && !event.repeat) input.bomb = true;
@@ -237,7 +302,8 @@ window.addEventListener('keydown', (event) => {
     lang = lang === 'en' ? 'zh' : 'en';
     store.set('sky-shark-lang', lang);
   }
-  if ((event.code === 'Space' || event.code === 'Enter') && game.mode !== 'play') begin();
+  if ((event.code === 'Space' || event.code === 'Enter') &&
+      (game.mode === 'title' || game.mode === 'win')) begin();
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
 
@@ -265,7 +331,9 @@ function pollGamepad() {
   if (edge(9)) { // Start
     ensureAudio();
     if (game.mode === 'play') setPaused(!game.paused);
-    else begin();
+    else if (game.mode === 'over') {
+      if (game.continuesLeft > 0) doContinue(); else doRestartFromOver();
+    } else begin();
   }
   for (let i = 0; i < gp.buttons.length; i++) padPrev[i] = btn(i);
   return pad;
@@ -342,16 +410,38 @@ function stageShot() {
     game.combo = Math.max(game.combo, 3);
     game.ringsGot = Math.max(game.ringsGot, 4);
     game.distance = Math.max(game.distance, 640);
-  } else if (shot === 'respawn') {
-    // Level-2 checkpoint respawn: hull/fuel refilled, banner up,
-    // continues counted, still on level 2 (never back to level 1).
+  } else if (shot === 'continue') {
+    // Level-2 checkpoint continue: hull/fuel refilled, banner up,
+    // 2 continues left, still on level 2 (never back to level 1).
     startRun(game);
     game.level = 2; game.bossesDown = 1; game.checkpointM = 780;
-    game.distance = 780; game.continues = 1; game.score = 900;
-    game.hull = 3; game.fuel = 100; game.invuln = 2; game.respawnT = 2;
-    game.respawnWhy = 'shot'; game.banner = 'RESPAWN — LEVEL 2';
+    game.distance = 780; game.continues = 1; game.continuesLeft = 2;
+    game.score = 900;
+    game.hull = 3; game.fuel = 100; game.invuln = 2; game.continueT = 2;
+    game.continueWhy = 'shot'; game.banner = 'CONTINUE — LEVEL 2';
     game.bannerT = 2; game.ringsGot = 8; game.kills = 19;
     game.plane.y = 250; game.plane.vy = 0;
+  } else if (shot === 'gameover' || shot === 'gameover0') {
+    // GAME OVER menu on level 2 with continues remaining.
+    startRun(game);
+    game.level = 2; game.bossesDown = 1; game.checkpointM = 780;
+    game.distance = 1230; game.score = 2140; game.kills = 23;
+    game.ringsGot = 9; game.hull = 0; game.continuesLeft = 2;
+    game.mode = 'over'; game.endReason = 'cloudsea'; game.resultsT = 2;
+    if (shot === 'gameover0') game.continuesLeft = 0; // exhausted menu
+    game.plane.y = 470;
+  } else if (shot === 'fall') {
+    // Mid-bounce out of the cloud sea: warning band lit, hull 2,
+    // invincibility flashing, -1 HULL banner up.
+    startRun(game);
+    for (let i = 0; i < 150; i++) {
+      step(game, { climb: i % 40 < 18, throttle: 0, fire: i > 60 }, 1 / 60);
+      if (game.mode !== 'play') break;
+    }
+    game.hull = 2; game.invuln = 1.6; game.bounceT = 0.18;
+    game.bounceFromY = 482; game.plane.y = 408; game.plane.pitch = -0.22;
+    game.banner = '☁ -1 HULL!'; game.bannerT = 1.1;
+    game.score = Math.max(game.score, 640);
   } else if (shot === 'pause') {
     // Mid-level-2 pause overlay over a live scene.
     startRun(game);
@@ -421,7 +511,9 @@ function frame(now) {
       else if (ev === 'bomb') sfx('bomb');
       else if (ev === 'graze') sfx('graze');
       else if (ev.startsWith('hurt')) sfx('hurt');
-      else if (ev.startsWith('respawn')) sfx('power');
+      else if (ev === 'fall') sfx('hurt');
+      else if (ev.startsWith('gameover')) sfx('crash');
+      else if (ev.startsWith('continue')) sfx('power');
       else if (ev === 'win') sfx('win');
     }
     if (before === 'play' && game.mode !== 'play') saveBest();
@@ -443,7 +535,10 @@ window.__skyShark = () => ({
   level: game.level, kills: game.kills, shotLv: game.shotLv,
   bossHp: game.boss ? game.boss.hp : null, clearT: game.clearT,
   bombs: game.bombs, chain: game.chain, grazes: game.grazes, diff: game.diff,
-  continues: game.continues, respawnT: game.respawnT, paused: game.paused,
+  continues: game.continues, continuesLeft: game.continuesLeft,
+  falls: game.falls, gameOvers: game.gameOvers, bounceT: game.bounceT,
+  invuln: game.invuln, planeY: Math.round(game.plane.y),
+  continueT: game.continueT, paused: game.paused,
   climb: input.climb, fire: input.fire, throttle: input.throttle,
   pointers: [...activePointers.entries()],
   touchSeen: Boolean(game.touchSeen), newBest: Boolean(game.newBest),

@@ -54,12 +54,22 @@ each ending in a boss fight, threading golden star rings for fuel.
   BOSS 戰期間暫停生成，競技場保持乾淨。
 - **P 膠囊 P capsule**：強化火力（單發 → 雙發 → 三向散射＋
   跟隨機），受擊降一級。
-- **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格。**沒有墜機
-  結束**：機身歸零、**燃油 Fuel** 耗盡或掉入雲海，都在本關
-  檢查點重生（BOSS 戰中在 BOSS 入口重生、BOSS 血量重置），
-  機身與燃油補滿、2 秒無敵、連鎖歸零並扣 300 分；續關不限
-  次數，HUD 顯示續關次數——第二關被擊落不會回到第一關。
-  HUD 顯示 ALT / SPD / HDG / DIST、燃油、機身、分數與連擊。
+- **機身 Hull**：3 格，撞島、怪物或敵彈扣 1 格。
+  **掉入雲海 Fall**：扣 1 格機身，立刻在 0.35 秒內彈回畫面
+  約 40% 高度，1.8 秒無敵閃爍並清除附近敵彈，不用等待；
+  底部有紅色警告帶與 ▲ 提示，靠墜落也無法跳過 BOSS 或
+  關卡（一直按住下降約 5 秒內 GAME OVER）。**GAME OVER**：
+  機身歸零或**燃油 Fuel** 耗盡就結束，選單可選續關（回到
+  本關檢查點，BOSS 戰中回 BOSS 入口且 BOSS 血量重置，機身
+  燃油補滿、扣 300 分，**每關限 3 次**，用完續關鈕停用）、
+  重玩本關或回標題——第二關被擊落不會回到第一關，HUD
+  顯示本關剩餘續關次數。HUD 亦顯示 ALT / SPD / HDG / DIST、
+  燃油、機身、分數與連擊。
+  (Fall = -1 hull + 0.35 s bounce to 40% height, 1.8 s flashing
+  invincibility, nearby enemy bullets cleared, red warning band
+  at the bottom; hull zero or empty fuel = GAME OVER menu with
+  Continue at this level's checkpoint — 3 per level, -300 pts,
+  disabled when exhausted — Restart Level, or Title.)
 - **擦彈與連鎖 Graze & chain**：貼近敵彈擦過得分並延長連鎖；
   連續擊墜累積 CHAIN 倍率（最高 ×5），受擊歸零、放炸彈減半。
   擊破 BOSS 補 1 顆炸彈（上限 3）。
@@ -82,9 +92,10 @@ lighthouse / waterfall isles, dark foreground silhouettes.
 `node tools/validate.mjs` flies a shooting autopilot (aims at foes
 and boss cores, dodges shots) through 200 seeded sorties: it clears
 all 3 bosses and wins 200/200, averaging 13.3 rings and 39.1 kills
-(retest-fix version: boss-entry shot floor Lv2 + in-fight capsules
-cut respawns to 1 across 200 sorties, star rings pause during boss
-fights, 0 level regressions, average score 5,616).
+(fall/death version: 1 game over across 200 sorties, recovered
+with 1 of the level's 3 continues, 0 falls, 0 level regressions,
+average score 5,616; holding down from takeoff is GAME OVER in
+~4.6 s).
 Boss HP was retuned by measurement: a maxed shotLv3 now needs
 about 5.5 s / 6.9 s / 7.6 s per boss instead of melting them in
 1–3 s. A sortie lasts about 90 seconds.

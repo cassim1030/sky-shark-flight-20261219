@@ -8,17 +8,35 @@
 // Steam shmup borrowings: smart bomb + graze/chain scoring
 // (Danmaku Unlimited), difficulty select (Sine Mora EX / Sky Force),
 // hitstop juice (Jets'n'Guns 2), between-level rewards (Sky Force).
-// No crash game-over (Cassim playtest fix): hull zero, empty fuel or
-// ditching in the cloud sea respawns at the current level checkpoint
-// (level start, or boss entry during a boss fight) with hull/fuel
-// refilled, chain reset, a score penalty and 2 s invincibility.
-// Continues are unlimited and counted on the HUD, so dying on
-// level 2 never sends the player back to level 1.
+// Fall / death design (advisor consensus, option C, 4/4): falling
+// into the cloud sea costs 1 hull and bounces the plane straight
+// back to ~40% screen height in 0.35 s — no wait, 1.8 s flashing
+// invincibility, nearby enemy bullets cleared, and falling can
+// never skip past a fight. Hull zero (or empty fuel) is GAME OVER:
+// the menu offers Restart Level, Continue at this level's
+// checkpoint (limited to 3 per level, score penalty) or Title.
+// There is no infinite in-level respawn, and dying on level 2
+// never sends the player back to level 1.
 // Pause (Cassim playtest): P / Esc / on-screen button freezes the
 // world; the overlay offers resume, restart-this-level and title.
 
 export const VIEW = { w: 960, h: 540 };
 export const GOAL_M = 2500;
+// Cloud-sea fall line and the bounce that answers it. The warning
+// band render.js paints starts at WARN_Y; touching FALL_Y costs
+// 1 hull (unless already invincible) and arcs the plane back to
+// BOUNCE_Y = 40% of screen height over BOUNCE_T seconds. Every
+// fall costs 1 hull — the 1.8 s invincibility is against enemy
+// fire and collisions during the recovery, not against the cloud
+// sea itself — so holding down re-falls every ~1.8 s and 3 hull
+// are gone in under 5 s (acceptance: Game Over within ~12 s).
+export const FALL_Y = VIEW.h - 58;
+export const WARN_Y = VIEW.h - 118;
+export const BOUNCE_Y = Math.round(VIEW.h * 0.4);
+export const BOUNCE_T = 0.35;
+export const FALL_INVULN = 1.8;
+export const CONTINUES_PER_LEVEL = 3;
+export const CONTINUE_PENALTY = 300;
 export const MISSIONS = [
   { id: 'bronze', rings: 5 },
   { id: 'silver', rings: 12 },
@@ -62,7 +80,7 @@ export const DIFFS = {
 };
 export function createGame(seed = 1, diff = 'normal') {
   return {
-    mode: 'title', // title | play | win (no crash: respawn instead)
+    mode: 'title', // title | play | over | win
     t: 0, seed, rng: makeRng(seed), diff: DIFFS[diff] ? diff : 'normal',
     plane: { x: 215, y: 250, vy: 0, pitch: 0 },
     speed: 210, distance: 0, fuel: 100, hull: 3, invuln: 0,
@@ -75,7 +93,10 @@ export function createGame(seed = 1, diff = 'normal') {
     fireIn: 0, muzzle: 0, shotLv: 1, kills: 0,
     banner: '', bannerT: 0, clearT: 0, clearLevel: 0,
     bombs: 2, chain: 0, chainT: 0, bestChain: 0, grazes: 0, hitstop: 0, bombFlash: 0,
-    continues: 0, respawnT: 0, respawnWhy: '', checkpointM: 0,
+    continues: 0, continuesLeft: CONTINUES_PER_LEVEL,
+    continueT: 0, continueWhy: '', checkpointM: 0,
+    bounceT: 0, bounceFromY: 0, falls: 0, gameOvers: 0,
+    levelStart: { score: 0, ringsGot: 0, kills: 0 },
     paused: false, resultsT: 0,
   };
 }
@@ -161,27 +182,89 @@ function hurt(g, why) {
   if (g.shotLv > 1) g.shotLv -= 1; // hit = lose one power level
   burst(g, g.plane.x, g.plane.y, '#FF7F50', 18, 170);
   g.events.push('hurt:' + why);
-  if (g.hull <= 0) respawn(g, why);
+  if (g.hull <= 0) gameOver(g, why);
 }
 
-// Checkpoint respawn, never a crash back to level 1: during a boss
-// fight the checkpoint is the boss entry (boss resets to full HP),
-// otherwise it is the start of the current level. Hull and fuel
-// refill, the chain resets, score pays a penalty, and the plane
-// re-enters mid-sky with 2 s invincibility. Continues are counted.
-export const RESPAWN_PENALTY = 300;
-function respawn(g, why) {
+// GAME OVER: hull zero or empty fuel ends the run where it stands.
+// The scene freezes behind the menu (particles keep drifting); the
+// level, score and remaining continues are preserved for the menu
+// choices. Nothing respawns on its own any more.
+function gameOver(g, why) {
+  g.mode = 'over';
+  g.endReason = why;
+  g.resultsT = 0; // menu-age clock: main.js ignores stray inputs
+  g.gameOvers += 1;
+  g.bounceT = 0;
+  g.shake = 14;
+  g.flash = 0.5;
+  g.combo = 0;
+  g.chain = 0; g.chainT = 0;
+  burst(g, g.plane.x, g.plane.y, '#FF7F50', 42, 250);
+  burst(g, g.plane.x, g.plane.y, '#FFD166', 26, 190);
+  g.booms.push({ x: g.plane.x, y: g.plane.y, t: 0, scale: 1.6 });
+  g.events.push('gameover:' + why);
+}
+
+// Cloud-sea fall (option C): -1 hull, instant bounce back to 40%
+// height over 0.35 s, 1.8 s flashing invincibility, nearby enemy
+// bullets cleared so the recovery line is fair. No waiting, no
+// checkpoint teleport, and the bounce returns the plane INTO the
+// fight, so falling under a boss or island never skips it. The
+// cloud sea always collects its 1 hull, even mid-invincibility:
+// the flashing window protects the bounce arc from enemy fire and
+// island collisions, it is not a licence to skim the sea. Holding
+// down therefore burns 3 hull in under 5 s.
+function fallBounce(g) {
+  const plane = g.plane;
+  plane.y = FALL_Y;
+  g.falls += 1;
+  let cleared = 0;
+  g.shots = g.shots.filter((s) => {
+    const near = Math.hypot(s.x - plane.x, s.y - plane.y) < 280;
+    if (near) { cleared += 1; burst(g, s.x, s.y, '#FFD166', 4, 90); }
+    return !near;
+  });
+  g.hull -= 1;
+  g.invuln = FALL_INVULN;
+  g.shake = 10;
+  g.flash = 0.4;
+  g.combo = 0;
+  g.chain = 0; g.chainT = 0;
+  if (g.shotLv > 1) g.shotLv -= 1;
+  burst(g, plane.x, plane.y, '#FF7F50', 22, 190);
+  g.banner = '☁ -1 HULL!';
+  g.bannerT = 1.1;
+  g.events.push('fall');
+  if (g.hull <= 0) { gameOver(g, 'cloudsea'); return; }
+  if (cleared > 0) g.events.push('fallclear:' + cleared);
+  g.bounceT = BOUNCE_T;
+  g.bounceFromY = FALL_Y;
+  plane.vy = 0;
+  plane.pitch = -0.3;
+}
+
+// Continue from the GAME OVER menu: back at this level's
+// checkpoint (boss entry during a boss fight, boss reset to full
+// HP; otherwise the level start), hull/fuel refilled, chain reset,
+// score pays CONTINUE_PENALTY, 2 s invincibility. Limited to
+// CONTINUES_PER_LEVEL per level; exhausted continues refuse here
+// and the menu disables the button. Never back to level 1.
+export function continueRun(g) {
+  if (g.mode !== 'over' || g.continuesLeft <= 0) return false;
+  const why = g.endReason;
   const bossGate = BOSSES[g.bossesDown];
   const atBoss = Boolean(g.boss || g.warnT > 0);
+  g.continuesLeft -= 1;
   g.continues += 1;
-  g.score = Math.max(0, g.score - RESPAWN_PENALTY);
+  g.mode = 'play';
+  g.score = Math.max(0, g.score - CONTINUE_PENALTY);
   g.combo = 0;
   g.chain = 0; g.chainT = 0;
   g.hull = 3;
   g.fuel = 100;
   g.invuln = 2;
-  g.respawnT = 2;
-  g.respawnWhy = why;
+  g.continueT = 2;
+  g.continueWhy = why;
   g.speed = 210;
   g.plane.x = 215; g.plane.y = 250; g.plane.vy = 0; g.plane.pitch = 0;
   g.distance = atBoss && bossGate ? bossGate.at : g.checkpointM;
@@ -197,22 +280,33 @@ function respawn(g, why) {
   g.ringIn = Math.min(g.ringIn, 0.8);
   g.shake = 12;
   g.flash = 0.4;
-  g.banner = 'RESPAWN — LEVEL ' + g.level;
+  g.banner = 'CONTINUE — LEVEL ' + g.level;
   g.bannerT = 2;
   burst(g, g.plane.x, g.plane.y, '#FFD166', 34, 220);
-  g.events.push('respawn:' + why);
+  g.events.push('continue:' + why);
+  return true;
 }
 
-// Pause-menu actions. Restart replays the current level from its
-// checkpoint (boss progress for this level resets, earlier levels
-// stay cleared); title returns to the title screen.
-export function restartLevel(g) {
+// Menu actions (pause + GAME OVER share them). Restart replays the
+// current level from its start: boss progress for this level
+// resets, earlier levels stay cleared, and score/rings/kills roll
+// back to the level-start snapshot so a restart cannot farm them.
+// From GAME OVER it also refills this level's continues; from the
+// pause menu it does not (pausing is not a way to buy continues).
+// Title returns to the title screen.
+export function restartLevel(g, refillContinues = false) {
   g.paused = false;
   g.mode = 'play';
+  if (refillContinues) g.continuesLeft = CONTINUES_PER_LEVEL;
+  g.score = g.levelStart.score;
+  g.ringsGot = g.levelStart.ringsGot;
+  g.kills = g.levelStart.kills;
+  g.shotLv = 1;
   g.bossesDown = g.level - 1;
   g.boss = null;
   g.warnT = 0;
   g.clearT = 0;
+  g.bounceT = 0;
   g.distance = g.checkpointM;
   g.hull = 3;
   g.fuel = 100;
@@ -364,8 +458,8 @@ export function step(g, input, dt) {
   g.flash = Math.max(0, g.flash - dt);
   g.muzzle = Math.max(0, g.muzzle - dt);
   g.bannerT = Math.max(0, g.bannerT - dt);
-  g.respawnT = Math.max(0, g.respawnT - dt);
-  if (g.mode === 'win') g.resultsT = (g.resultsT || 0) + dt;
+  g.continueT = Math.max(0, g.continueT - dt);
+  if (g.mode === 'win' || g.mode === 'over') g.resultsT = (g.resultsT || 0) + dt;
   if (g.mode !== 'play') return g;
   g.bombFlash = Math.max(0, g.bombFlash - dt);
   if (g.hitstop > 0) { g.hitstop -= dt; dt *= 0.12; } // freeze-frame juice
@@ -400,7 +494,9 @@ export function step(g, input, dt) {
     if (g.clearT <= 0) {
       if (g.bossesDown >= 3) { endRun(g, 'win', 'lighthouse'); return g; }
       g.level = g.bossesDown + 1;
-      g.checkpointM = g.distance; // respawn returns here, this level
+      g.checkpointM = g.distance; // continue/restart return here
+      g.continuesLeft = CONTINUES_PER_LEVEL; // fresh 3 per level
+      g.levelStart = { score: g.score, ringsGot: g.ringsGot, kills: g.kills };
       g.banner = 'LEVEL ' + g.level; g.bannerT = 2;
       g.events.push('level');
     }
@@ -411,14 +507,31 @@ export function step(g, input, dt) {
   g.speed = clamp(g.speed + input.throttle * 190 * dt, 140, 330);
   const burn = (3.0 + Math.max(0, g.speed - 200) / 34) * (g.boss ? 0.55 : 1);
   g.fuel = Math.max(0, g.fuel - burn * dt);
-  if (g.fuel <= 0) { respawn(g, 'fuel'); return g; }
+  if (g.fuel <= 0) { gameOver(g, 'fuel'); return g; }
 
-  const lift = input.climb ? -780 : 540;
-  plane.vy = clamp(plane.vy + lift * dt, -285, 305);
-  plane.y += plane.vy * dt;
-  plane.pitch = clamp(plane.vy / 900, -0.38, 0.42);
-  if (plane.y < 46) { plane.y = 46; plane.vy = Math.max(plane.vy, 0); }
-  if (plane.y > VIEW.h - 58) { respawn(g, 'cloudsea'); return g; }
+  if (g.bounceT > 0) {
+    // Cloud-sea bounce: ease-out arc from the fall line back to
+    // 40% height in exactly BOUNCE_T seconds. The world keeps
+    // scrolling and the player keeps shooting — no wait state —
+    // only climb input is overridden until the arc lands.
+    g.bounceT = Math.max(0, g.bounceT - dt);
+    const p = 1 - g.bounceT / BOUNCE_T;
+    const ease = 1 - (1 - p) * (1 - p);
+    plane.y = g.bounceFromY + (BOUNCE_Y - g.bounceFromY) * ease;
+    plane.vy = -320 * (1 - p);
+    plane.pitch = -0.3 + p * 0.18;
+    if (g.bounceT <= 0) { plane.y = BOUNCE_Y; plane.vy = -120; }
+  } else {
+    const lift = input.climb ? -780 : 540;
+    plane.vy = clamp(plane.vy + lift * dt, -285, 305);
+    plane.y += plane.vy * dt;
+    plane.pitch = clamp(plane.vy / 900, -0.38, 0.42);
+    if (plane.y < 46) { plane.y = 46; plane.vy = Math.max(plane.vy, 0); }
+    if (plane.y > FALL_Y) {
+      fallBounce(g);
+      if (g.mode !== 'play') return g; // fall spent the last hull
+    }
+  }
   g.invuln = Math.max(0, g.invuln - dt);
 
   // Boss gate: WARNING, then the boss; distance pauses during fight.
